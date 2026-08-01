@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "candidate_name": {
+      "type": "string"
+    },
+    "candidate_email": {
+      "type": "string"
+    },
+    "language": {
+      "type": "string",
+      "enum": [
+        "en",
+        "fr"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "created",
+        "consented",
+        "active",
+        "completed",
+        "inconclusive",
+        "expired"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "candidate_name",
+    "candidate_email",
+    "language",
+    "status"
+  ]
+}

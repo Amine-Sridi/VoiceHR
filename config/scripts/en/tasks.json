@@ -1,0 +1,22 @@
+[
+  {
+    "id": 1,
+    "name": "Introduction",
+    "prompt": "Please introduce yourself and summarize your professional background."
+  },
+  {
+    "id": 2,
+    "name": "Past Experience",
+    "prompt": "Describe a challenging situation you encountered at work and how you handled it."
+  },
+  {
+    "id": 3,
+    "name": "Opinion Topic",
+    "prompt": "Topic selected dynamically from opinion-topics.json"
+  },
+  {
+    "id": 4,
+    "name": "Role Scenarios",
+    "prompt": "How would you handle a tight deadline with changing requirements?"
+  }
+]

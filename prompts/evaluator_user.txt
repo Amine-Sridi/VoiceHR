@@ -1,0 +1,10 @@
+Dimension: {dimension}
+Language: {language}
+
+Rubric:
+{rubric}
+
+Candidate Transcript Segments:
+{candidate_segments}
+
+Evaluate the candidate and return the JSON score object with dimension, score (1-5), confidence, and evidence items.

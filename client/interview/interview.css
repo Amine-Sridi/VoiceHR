@@ -1,0 +1,15 @@
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  background: #090d16;
+  color: #f1f5f9;
+  margin: 0;
+  padding: 2rem;
+}
+.container {
+  max-width: 640px;
+  margin: 0 auto;
+  background: #111827;
+  padding: 2rem;
+  border-radius: 16px;
+}
+.hidden { display: none; }

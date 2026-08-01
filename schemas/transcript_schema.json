@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "properties": {
+      "speaker": {
+        "type": "string",
+        "enum": [
+          "SARAH",
+          "CANDIDATE"
+        ]
+      },
+      "task": {
+        "type": "integer"
+      },
+      "start_ms": {
+        "type": "integer"
+      },
+      "end_ms": {
+        "type": "integer"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "speaker",
+      "task",
+      "start_ms",
+      "end_ms",
+      "text"
+    ]
+  }
+}

@@ -1,0 +1,2 @@
+Dimension: Grammaire (FR)
+Évalue la structure des phrases, la concordance des temps et la correction grammaticale.

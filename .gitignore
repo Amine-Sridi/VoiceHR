@@ -1,0 +1,11 @@
+# Runtime data
+/data/
+
+# Local agent config
+AGENT.local.md
+
+# Environment
+.env
+
+# Node
+node_modules/

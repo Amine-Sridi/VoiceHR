@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VoiceHR — Candidate Interview</title>
+  <link rel="stylesheet" href="interview.css">
+</head>
+<body>
+  <main class="container">
+    <div id="consentStep">
+      <h1>VoiceHR Interview</h1>
+      <p>Welcome! Before starting, please confirm your consent for voice recording and AI evaluation.</p>
+      <button id="consentBtn">I Consent & Start Mic Test</button>
+    </div>
+    <div id="activeStep" class="hidden">
+      <h2>Interview in Progress</h2>
+      <div id="progress">Task 1 of 4</div>
+      <div id="visualizer"></div>
+    </div>
+  </main>
+  <script src="interview.js"></script>
+</body>
+</html>

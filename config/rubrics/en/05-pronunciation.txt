@@ -1,0 +1,2 @@
+Dimension: Pronunciation (EN)
+Evaluates clarity, accent intelligibility, stress, and intonation patterns.

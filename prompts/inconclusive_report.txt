@@ -1,0 +1,3 @@
+Status: Inconclusive
+Reason: Insufficient speech data recorded (< 3 completed tasks or < 180 seconds candidate audio).
+No dimension scores generated.

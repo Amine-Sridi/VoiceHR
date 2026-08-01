@@ -6,6 +6,8 @@ AGENT.local.md
 
 # Environment
 .env
-
+.env.exemple
 # Node
 node_modules/
+docs/
+

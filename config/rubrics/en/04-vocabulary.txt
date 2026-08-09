@@ -1,2 +1,0 @@
-Dimension: Vocabulary (EN)
-Evaluates word range, precision, idiomatic expressions, and professional vocabulary depth.

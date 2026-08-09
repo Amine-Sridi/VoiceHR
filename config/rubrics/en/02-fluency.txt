@@ -1,2 +1,0 @@
-Dimension: Fluency (EN)
-Evaluates speech rate, hesitation pauses, fillers, and flow of continuous speech.

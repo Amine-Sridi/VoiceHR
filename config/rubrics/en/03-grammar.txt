@@ -1,2 +1,0 @@
-Dimension: Grammar (EN)
-Evaluates sentence structure, tense accuracy, agreement, and syntactic complexity.

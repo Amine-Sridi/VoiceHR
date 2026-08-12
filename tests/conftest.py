@@ -25,6 +25,8 @@ def mock_settings():
         vapi_assistant_en="test_assistant_en",
         vapi_assistant_fr="test_assistant_fr",
         anthropic_api_key="test_anthropic_key",
+        gemini_api_key=None,
+        gemini_live_enabled=False,
         resend_api_key="test_resend_key",
         admin_email="admin@test.com",
         base_url="http://testserver",
@@ -41,6 +43,7 @@ def client(monkeypatch, test_db_path, mock_settings):
     import backend.api.routes.report
     import backend.core.config
     import backend.services.evaluator
+    import backend.services.agent
     import backend.services.mailer
     import backend.services.vapi
 
@@ -53,6 +56,7 @@ def client(monkeypatch, test_db_path, mock_settings):
     monkeypatch.setattr(backend.api.routes.interview, "settings", mock_settings)
     monkeypatch.setattr(backend.api.routes.webhook, "settings", mock_settings)
     monkeypatch.setattr(backend.services.evaluator, "settings", mock_settings)
+    monkeypatch.setattr(backend.services.agent, "settings", mock_settings)
     monkeypatch.setattr(backend.services.mailer, "settings", mock_settings)
     monkeypatch.setattr(backend.services.vapi, "settings", mock_settings)
 

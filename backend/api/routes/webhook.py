@@ -58,7 +58,12 @@ async def process_interview(payload: dict):
         with open(transcript_path, "w", encoding="utf-8") as f:
             json.dump(transcript, f, ensure_ascii=False)
 
-        scores = await evaluate(transcript, inconclusive=inconclusive)
+        scores = await evaluate(
+            transcript,
+            language=row["language"],
+            inconclusive=inconclusive,
+            duration_seconds=duration_seconds,
+        )
 
         report_token = generate_report_token()
         now = datetime.utcnow().isoformat()
@@ -69,8 +74,8 @@ async def process_interview(payload: dict):
             """INSERT INTO reports (interview_id, report_token, overall_score, cefr_level, confidence,
                inconclusive, fluency_score, vocabulary_score, grammar_score, pronunciation_score,
                comprehension_score, strengths, concerns, evidence, candidate_speaking_time,
-               word_count, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               word_count, evaluation_status, evaluation_error, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 interview_id,
                 report_token,
@@ -88,6 +93,8 @@ async def process_interview(payload: dict):
                 json.dumps(scores.get("evidence", [])),
                 scores.get("candidate_speaking_time"),
                 scores.get("word_count"),
+                scores.get("evaluation_status", "failed" if scores.get("overall_score") is None else "completed"),
+                scores.get("error"),
                 now,
             ),
         )

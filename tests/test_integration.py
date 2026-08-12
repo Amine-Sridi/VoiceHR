@@ -88,7 +88,7 @@ def test_full_interview_flow(client, db):
     assert report_data["candidate_name"] == "Alice Martin"
     assert report_data["overall_score"] == 78
     assert report_data["cefr_level"] == "B2"
-    assert report_data["confidence"] == "high"
+    assert report_data["confidence"] == "High"
     assert report_data["inconclusive"] is False
     assert report_data["dimensions"]["fluency"] == 80
     assert len(report_data["strengths"]) == 1

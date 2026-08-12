@@ -89,7 +89,8 @@ def test_reports_table_schema(temp_db, monkeypatch):
     expected = {"id", "interview_id", "report_token", "overall_score", "cefr_level", "confidence",
                 "inconclusive", "fluency_score", "vocabulary_score", "grammar_score",
                 "pronunciation_score", "comprehension_score", "strengths", "concerns",
-                "evidence", "candidate_speaking_time", "word_count", "created_at"}
+                "evidence", "candidate_speaking_time", "word_count", "evaluation_status",
+                "evaluation_error", "created_at"}
     assert columns == expected
     conn.close()
 

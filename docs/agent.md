@@ -29,7 +29,7 @@ All processing is async and streaming. Sarah can be interrupted mid-sentence if 
 ## Installation
 
 ```bash
-pip install "pipecat-ai[whisper,kokoro,ollama]"
+pip install "pipecat-ai[whisper,kokoro,ollama,elevenlabs]"
 ollama pull llama3.3         # ~4.7GB, one-time
 ```
 
@@ -42,9 +42,22 @@ Whisper model choice by hardware:
 | `small` | ~2 GB | Better | Moderate |
 | `medium` | ~5 GB | Best | Slower |
 
+Voice stack options:
+
+| Component | Testing (free) | With ElevenLabs |
+|---|---|---|
+| TTS | Kokoro (local) | ElevenLabs `eleven_turbo_v2` |
+| STT | faster-whisper | faster-whisper (unchanged) |
+| LLM | Ollama | Ollama (unchanged) |
+| Credits | Unlimited | Approximately 10k characters/month on the free tier |
+
 ---
 
 ## services/agent.py
+
+The application selects ElevenLabs when `ELEVENLABS_API_KEY` is configured;
+otherwise it uses local Kokoro. STT, Ollama, WebSocket transport, and
+transcript processing are unchanged.
 
 ```python
 import asyncio
@@ -131,8 +144,10 @@ Then read: "The company has decided to postpone the product launch due to supply
 Prompt: "How would you explain that to a colleague?"
 
 RULES:
-- Maximum 2 follow-up questions total across the entire interview.
-- Do not interrupt unless the candidate has been silent for more than 8 seconds.
+- Maximum 1 follow-up question total across the entire interview.
+- If the candidate has not started speaking within 5 seconds, treat the turn as no response.
+- End a candidate turn after 1.2 seconds of detected silence.
+- Do not interrupt while the candidate is speaking; use the 5-second response timeout only after Sarah finishes speaking.
 - When Task 4 is complete, say: "Thank you so much for your time. The assessment is now complete. You will be contacted by the recruitment team." Then end the conversation.
 ```
 
@@ -159,8 +174,10 @@ Puis lire : "L'entreprise a décidé de reporter le lancement du produit en rais
 Demander : "Comment expliqueriez-vous cela à un collègue ?"
 
 RÈGLES :
-- Maximum 2 questions de suivi au total.
-- Ne pas interrompre le candidat sauf silence > 8 secondes.
+- Maximum 1 question de suivi au total.
+- Si le candidat ne commence pas à parler dans les 5 secondes, considérer qu'il n'y a pas de réponse.
+- Terminer le tour après 1,2 seconde de silence détecté.
+- Ne pas interrompre le candidat pendant qu'il parle ; utiliser le délai de 5 secondes uniquement après la fin de la question de Sarah.
 - Après la Tâche 4 : "Merci beaucoup pour votre temps. L'évaluation est maintenant terminée. Vous serez contacté(e) par l'équipe de recrutement." Puis terminer la conversation.
 ```
 

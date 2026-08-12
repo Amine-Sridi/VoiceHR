@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+aiofiles
+httpx
+pydantic[email]
+pydantic-settings
+anthropic
+google-genai
+pipecat-ai[whisper,kokoro,ollama,elevenlabs]

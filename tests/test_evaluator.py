@@ -1,5 +1,6 @@
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 
 
@@ -38,7 +39,9 @@ class TestEvaluator(unittest.TestCase):
         self.assertIn("overall_score", result)
         self.assertIn("cefr_level", result)
         self.assertIn("strengths", result)
-        self.assertEqual(result["overall_score"], 72)
+        # The application applies the requested weights, not the model's
+        # legacy overall_score (70*.25 + 80*.25 + 68*.20 + 75*.15 + 74*.15).
+        self.assertEqual(result["overall_score"], 73)
         self.assertEqual(result["cefr_level"], "B2")
 
     @patch("backend.services.evaluator.client")
@@ -81,10 +84,69 @@ class TestEvaluator(unittest.TestCase):
         transcript = [{"role": "user", "text": "Hi", "timestamp": 0}]
         result = asyncio.get_event_loop().run_until_complete(evaluate(transcript, inconclusive=True))
 
-        self.assertEqual(result["overall_score"], 30)
+        self.assertEqual(result["overall_score"], 32)
         mock_call_args = mock_client.messages.create.call_args
         prompt_content = mock_call_args.kwargs["messages"][0]["content"]
         self.assertIn("incomplete", prompt_content.lower())
+
+    def test_normalize_result_applies_requested_weights_and_metrics(self):
+        from backend.services.evaluator import normalize_result
+
+        transcript = [
+            {"role": "user", "text": "I lead teams.", "timestamp": 5},
+            {"role": "user", "text": "I solved the issue.", "timestamp": 20},
+            {"role": "user", "text": "Remote work is effective.", "timestamp": 40},
+        ]
+        result = normalize_result({
+            "overall_score": 1,
+            "dimensions": {
+                "interaction_comprehension": {"score": 80},
+                "fluency_coherence": {"score": 60},
+                "grammar_language_control": {"score": 70},
+                "vocabulary_range": {"score": 50},
+                "pronunciation_intelligibility": {"score": 90},
+            },
+            "evidence": [{"timestamp": "00:05", "quote": "I lead teams.", "dimension": "Fluency", "note": "Clear"}],
+        }, transcript, duration_seconds=600)
+
+        self.assertEqual(result["overall_score"], 70)
+        self.assertEqual(result["cefr_level"], "B2")
+        self.assertEqual(result["confidence"], "High")
+        self.assertEqual(result["word_count"], 11)
+        self.assertGreater(result["candidate_speaking_time"], 0)
+
+    @patch("backend.services.evaluator.gemini_client")
+    def test_evaluate_uses_gemini_structured_response(self, mock_gemini):
+        from backend.services.evaluator import evaluate
+        import asyncio
+
+        response = MagicMock()
+        response.text = json.dumps({
+            "interaction_comprehension_score": 80,
+            "fluency_coherence_score": 70,
+            "grammar_language_control_score": 75,
+            "vocabulary_range_score": 65,
+            "pronunciation_intelligibility_score": 70,
+            "evidence": [{"timestamp": "00:05", "quote": "I lead teams", "dimension": "Fluency", "note": "Clear"}],
+        })
+        mock_gemini.aio.models.generate_content.return_value = response
+        transcript = [
+            {"role": "user", "text": "I lead teams.", "timestamp": 5},
+            {"role": "user", "text": "I solved the issue.", "timestamp": 20},
+            {"role": "user", "text": "Remote work is effective.", "timestamp": 40},
+        ]
+
+        with patch("backend.services.evaluator.settings", SimpleNamespace(
+            llm_provider="gemini", gemini_model="gemini-2.5-flash", gemini_api_key="test-key"
+        )):
+            result = asyncio.get_event_loop().run_until_complete(
+                evaluate(transcript, duration_seconds=600)
+            )
+
+        assert result["evaluation_status"] == "completed"
+        assert result["overall_score"] == 73
+        assert result["dimensions"]["interaction_comprehension"] == 80
+        mock_gemini.aio.models.generate_content.assert_called_once()
 
 
 if __name__ == "__main__":

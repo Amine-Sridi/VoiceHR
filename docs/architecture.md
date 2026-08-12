@@ -2,7 +2,7 @@
 
 ## System Overview
 
-VoiceHR is a locally-hosted web application. There is no cloud deployment in v0. All data (recordings, transcripts, reports) stays on the machine running the server. In the testing stack, there are **zero outbound API calls** — all AI runs locally via Pipecat and Ollama.
+VoiceHR is a locally-hosted web application. Recordings and reports stay on the machine running the server. The default evaluator sends transcripts to Gemini; local Ollama evaluation remains available when external processing is not acceptable.
 
 ---
 
@@ -81,8 +81,8 @@ VoiceHR is a locally-hosted web application. There is no cloud deployment in v0.
 ### Why Pipecat instead of Vapi?
 Pipecat is the open-source Python framework that Vapi itself is built on. It runs entirely on localhost — no account, no API key, no webhook tunnel (ngrok) required. For testing the workflow, it is a direct functional replacement. When moving to production, swapping Pipecat for Vapi is a service-layer change only; the routes, database, and frontend stay identical.
 
-### Why Ollama instead of Claude API?
-Ollama runs any open-weight LLM locally with zero per-token cost. For validating the pipeline — does the evaluator receive the transcript, does it produce JSON scores, does the report render — local inference is sufficient. Scoring accuracy is lower than Claude but acceptable for workflow testing. Swap `evaluator.py` to use the Anthropic client once the flow is confirmed.
+### Why Gemini for evaluation?
+Gemini Flash provides stronger hosted structured-output quality with low latency and a free tier suitable for low-volume interviews. The application still calculates the weighted score locally. Set `LLM_PROVIDER=ollama` when transcripts must remain local.
 
 ### Why WebSockets instead of a Vapi webhook?
 With Vapi, the voice session lives in Vapi's cloud and POSTs back to your server when done — requiring ngrok in local dev. With Pipecat, the voice session runs inside your FastAPI process over a WebSocket. When the session ends, you process immediately in the same process. No tunnel, no public URL, no retry risk.

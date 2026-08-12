@@ -24,8 +24,9 @@
         .thank-you h2 { color: #22c55e; }
         .loading { text-align: center; padding: 2rem; }
     </style>
+    <link rel="stylesheet" href="/theme.css">
 </head>
-<body>
+<body class="midnight-page">
     <div class="card">
         <div class="step active" id="step-loading">
             <div class="loading">
@@ -55,13 +56,18 @@
                 <div class="mic-bar" id="mic-bar"></div>
             </div>
             <p id="mic-error" style="color:#dc2626;display:none;">Could not access microphone. Please check browser permissions.</p>
-            <button id="start-btn" disabled onclick="startInterview()">Mic is working — Start Interview</button>
+            <p id="model-error" style="color:#dc2626;display:none;"></p>
+            <button id="start-btn" disabled onclick="startInterview()">Preparing Sarah...</button>
         </div>
 
         <div class="step" id="step-interview">
-            <p class="task-indicator">Interview in progress</p>
-            <div class="timer" id="timer">00:00</div>
-            <p style="text-align:center;color:#666;">Sarah will guide you through 4 tasks. Speak clearly into your microphone.</p>
+             <div class="interview-shell">
+                 <div class="interview-top"><span class="candidate-name" id="interview-candidate"></span><span class="elapsed-timer" id="timer">00:00</span></div>
+                 <div class="orb-wrap"><div class="orb speaking" id="sarah-orb"><div class="orb-core"></div></div><p class="orb-label" id="sarah-label">Sarah is speaking…</p></div>
+                 <div class="wave" id="wave"><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div></div>
+                   <div class="task-card"><p class="task-label task-indicator">Interview in progress</p><p class="task-text">Sarah will guide you through 4 tasks. Speak naturally and give Sarah examples when you can.</p><div class="task-steps"><div class="step current"></div><div class="step"></div><div class="step"></div><div class="step"></div></div></div>
+                 <button id="finish-btn" onclick="finishInterview()">Finish Interview</button>
+             </div>
         </div>
 
         <div class="step" id="step-retry">
@@ -70,13 +76,21 @@
             <button onclick="retryInterview()">Reconnect</button>
         </div>
 
-        <div class="step" id="step-done">
-            <div class="thank-you">
-                <h2>Thank you!</h2>
-                <p>Your interview is complete.</p>
-                <p>The recruitment team will be in touch.</p>
-            </div>
-        </div>
+         <div class="step" id="step-done">
+             <div class="thank-you">
+                 <h2>Thank you!</h2>
+                 <p>Your interview is complete.</p>
+                 <p>The recruitment team will be in touch.</p>
+             </div>
+         </div>
+
+         <div class="step" id="step-terminated">
+             <div class="thank-you">
+                 <h2>Interview ended</h2>
+                 <p id="termination-text">The interview has ended.</p>
+                 <p>The recruitment team will review the available report.</p>
+             </div>
+         </div>
     </div>
 
     <script>
@@ -84,13 +98,40 @@
         const token = params.get('token');
         let candidateName = '';
         let language = '';
-        let ws = null;
+         let ws = null;
+         let liveMode = false;
+         let liveAudioSource = null;
+         let liveAudioProcessor = null;
+         let liveAudioGain = null;
+         let livePcmChunks = [];
+         let livePcmSamples = 0;
+         const livePcmChunkSize = 1600; // 100 ms at 16 kHz
         let mediaRecorder = null;
         let mediaStream = null;
+        let micInputStream = null;
+        let turnRecorder = null;
+        let turnChunks = [];
+        let recordingChunks = [];
         let timerInterval = null;
         let retryCount = 0;
         let audioContext = null;
         let analyser = null;
+         let ending = false;
+          let sessionTerminated = false;
+          let sessionFailed = false;
+        let audioQueue = Promise.resolve();
+        let audioSampleRate = 24000;
+        let audioChannels = 1;
+         let candidateListening = false;
+         let speechActive = false;
+         let audioGeneration = 0;
+         const activeAudioSources = new Set();
+         let silenceTimer = null;
+         let loudFrames = 0;
+         let micReady = false;
+         let modelsReady = false;
+         let preparePromise = null;
+         let heartbeatInterval = null;
 
         function showStep(id) {
             document.querySelectorAll('.step').forEach(s => s.classList.remove('active'));
@@ -113,10 +154,12 @@
                 const data = await res.json();
                 candidateName = data.candidate_name;
                 language = data.language;
-                document.getElementById('candidate-name').textContent = candidateName;
-                document.getElementById('lang-display').textContent = language === 'en' ? 'English' : 'French';
-                showStep('step-consent');
-                initMic();
+                 document.getElementById('candidate-name').textContent = candidateName;
+                 document.getElementById('interview-candidate').textContent = candidateName;
+                 document.getElementById('lang-display').textContent = language === 'en' ? 'English' : 'French';
+                 showStep('step-consent');
+                 preparePromise = prepareSarah(language);
+                 initMic();
             } catch (e) {
                 showError('Network error. Please try again.');
             }
@@ -127,9 +170,35 @@
             showStep('step-error');
         }
 
+        async function prepareSarah(selectedLanguage) {
+            try {
+                const res = await fetch(`/api/interview/${token}/prepare`, { method: 'POST' });
+                if (!res.ok) {
+                    const error = await res.json().catch(() => ({}));
+                    throw new Error(error.detail || 'Sarah could not be prepared.');
+                }
+                modelsReady = true;
+                updateStartButton();
+            } catch (error) {
+                const modelError = document.getElementById('model-error');
+                modelError.textContent = `${selectedLanguage === 'fr' ? 'Sarah est' : 'Sarah is'} unavailable: ${error.message}`;
+                modelError.style.display = 'block';
+                updateStartButton();
+            }
+        }
+
+        function updateStartButton() {
+            const startButton = document.getElementById('start-btn');
+            startButton.disabled = !(micReady && modelsReady);
+            startButton.textContent = modelsReady
+                ? 'Mic is working — Start Interview'
+                : 'Preparing Sarah...';
+        }
+
         async function initMic() {
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                micInputStream = stream;
                 audioContext = new AudioContext();
                 analyser = audioContext.createAnalyser();
                 const source = audioContext.createMediaStreamSource(stream);
@@ -141,7 +210,10 @@
                     analyser.getByteFrequencyData(dataArray);
                     const avg = dataArray.reduce((a, b) => a + b, 0) / dataArray.length;
                     document.getElementById('mic-bar').style.width = Math.min(100, avg * 2) + '%';
-                    if (avg > 10) document.getElementById('start-btn').disabled = false;
+                     if (avg > 10) {
+                         micReady = true;
+                         updateStartButton();
+                     }
                     requestAnimationFrame(updateBar);
                 }
                 updateBar();
@@ -153,6 +225,9 @@
         async function startInterview() {
             showStep('step-interview');
             startTimer();
+            if (audioContext && audioContext.state === 'suspended') {
+                await audioContext.resume();
+            }
 
             try {
                 const res = await fetch(`/api/interview/${token}/start`, { method: 'POST' });
@@ -161,10 +236,15 @@
                     showError('This interview is no longer available.');
                     return;
                 }
-                const { ws_url } = await res.json();
-                ws = new WebSocket(ws_url.replace(/^http/, 'ws'));
-                ws.binaryType = 'arraybuffer';
-                ws.onopen = startAudioStream;
+                 const session = await res.json();
+                 liveMode = Boolean(session.live_audio);
+                 const { ws_url } = session;
+                 ws = new WebSocket(ws_url.replace(/^http/, 'ws'));
+                 ws.binaryType = 'arraybuffer';
+                 ws.onopen = () => {
+                     startHeartbeat();
+                     startAudioStream();
+                 };
                 ws.onmessage = handleServerMessage;
                 ws.onclose = handleInterviewClose;
                 ws.onerror = handleError;
@@ -176,38 +256,352 @@
 
         async function startAudioStream() {
             try {
-                mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                mediaStream = micInputStream || await navigator.mediaDevices.getUserMedia({ audio: true });
                 mediaRecorder = new MediaRecorder(mediaStream);
                 mediaRecorder.ondataavailable = (event) => {
-                    if (event.data.size && ws.readyState === WebSocket.OPEN) ws.send(event.data);
+                    if (event.data.size) recordingChunks.push(event.data);
                 };
-                mediaRecorder.start(250);
+                mediaRecorder.onstop = sendFullRecording;
+                mediaRecorder.start();
+                if (liveMode) {
+                    await startLiveAudioStream();
+                } else {
+                    startVoiceActivityMonitor();
+                }
             } catch (e) {
                 showError('Could not access microphone. Please check browser permissions.');
                 ws.close();
             }
         }
 
+        async function startLiveAudioStream() {
+            if (!audioContext || !mediaStream || !ws || ws.readyState !== WebSocket.OPEN) return;
+            const workletSource = `class VoiceHrInputProcessor extends AudioWorkletProcessor {
+                process(inputs) {
+                    const channel = inputs[0] && inputs[0][0];
+                    if (channel) this.port.postMessage(channel.slice(0));
+                    return true;
+                }
+            }
+            registerProcessor('voicehr-input', VoiceHrInputProcessor);`;
+            const workletUrl = URL.createObjectURL(new Blob([workletSource], { type: 'application/javascript' }));
+            await audioContext.audioWorklet.addModule(workletUrl);
+            URL.revokeObjectURL(workletUrl);
+            const source = audioContext.createMediaStreamSource(mediaStream);
+             const processor = new AudioWorkletNode(audioContext, 'voicehr-input');
+            const silentGain = audioContext.createGain();
+            silentGain.gain.value = 0;
+             processor.port.onmessage = event => {
+                 if (ending || !ws || ws.readyState !== WebSocket.OPEN) return;
+                 const input = event.data;
+                 const ratio = audioContext.sampleRate / 16000;
+                 const output = new Int16Array(Math.floor(input.length / ratio));
+                for (let index = 0; index < output.length; index++) {
+                     const sample = input[Math.min(input.length - 1, Math.floor(index * ratio))];
+                     output[index] = Math.max(-1, Math.min(1, sample)) * 32767;
+                 }
+                livePcmChunks.push(output);
+                livePcmSamples += output.length;
+                if (livePcmSamples < livePcmChunkSize) return;
+                const chunk = new Int16Array(livePcmSamples);
+                let offset = 0;
+                for (const pcmChunk of livePcmChunks) {
+                    chunk.set(pcmChunk, offset);
+                    offset += pcmChunk.length;
+                }
+                livePcmChunks = [];
+                livePcmSamples = 0;
+                if (ws && ws.readyState === WebSocket.OPEN && !ending) {
+                    ws.send(chunk.buffer);
+                }
+             };
+            source.connect(processor);
+            processor.connect(silentGain);
+            silentGain.connect(audioContext.destination);
+            liveAudioSource = source;
+            liveAudioProcessor = processor;
+            liveAudioGain = silentGain;
+            ws.send(JSON.stringify({ type: 'live_audio_start', sample_rate: 16000 }));
+        }
+
+        function stopLiveAudioStream() {
+            if (liveAudioProcessor) liveAudioProcessor.disconnect();
+            if (liveAudioSource) liveAudioSource.disconnect();
+            if (liveAudioGain) liveAudioGain.disconnect();
+            liveAudioProcessor = null;
+            liveAudioSource = null;
+            liveAudioGain = null;
+            livePcmChunks = [];
+            livePcmSamples = 0;
+        }
+
+        function startVoiceActivityMonitor() {
+            const data = new Uint8Array(analyser.fftSize);
+            function frame() {
+                if (!analyser || ending) return;
+                analyser.getByteTimeDomainData(data);
+                let sum = 0;
+                data.forEach(value => { const sample = (value - 128) / 128; sum += sample * sample; });
+                const speakingNow = Math.sqrt(sum / data.length) > 0.05;
+                 if (speakingNow && !candidateListening && !ending) {
+                     interruptSarah();
+                 }
+                 if (candidateListening && speakingNow) {
+                    if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
+                    loudFrames++;
+                    if (!speechActive && loudFrames >= 4) {
+                        speechActive = true;
+                        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'speech_start' }));
+                        beginTurnRecording();
+                    }
+                } else if (candidateListening && speechActive && !speakingNow && !silenceTimer) {
+                    silenceTimer = setTimeout(endTurnRecording, 1200);
+                } else if (!speakingNow) {
+                    loudFrames = 0;
+                }
+                requestAnimationFrame(frame);
+            }
+            frame();
+        }
+
+        function beginTurnRecording() {
+            if (!mediaStream || !window.MediaRecorder) return;
+            turnChunks = [];
+            turnRecorder = new MediaRecorder(mediaStream);
+            turnRecorder.ondataavailable = event => { if (event.data.size) turnChunks.push(event.data); };
+            turnRecorder.onstop = async () => {
+                if (!ws || ws.readyState !== WebSocket.OPEN) return;
+                ws.send(JSON.stringify({ type: 'turn_audio_start' }));
+                const blob = new Blob(turnChunks, { type: turnRecorder.mimeType || 'audio/webm' });
+                ws.send(await blob.arrayBuffer());
+                ws.send(JSON.stringify({ type: 'turn_audio_end' }));
+            };
+            turnRecorder.start();
+        }
+
+         function endTurnRecording() {
+            silenceTimer = null;
+            speechActive = false;
+            if (turnRecorder && turnRecorder.state !== 'inactive') turnRecorder.stop();
+         }
+
+         function interruptSarah() {
+             if (candidateListening || ending) return;
+             candidateListening = true;
+             audioGeneration++;
+             activeAudioSources.forEach(source => {
+                 try { source.stop(); } catch (e) { /* already ended */ }
+             });
+             activeAudioSources.clear();
+             setSpeaking(false);
+             if (ws && ws.readyState === WebSocket.OPEN) {
+                 ws.send(JSON.stringify({ type: 'barge_in' }));
+             }
+         }
+
+         function startHeartbeat() {
+             stopHeartbeat();
+             heartbeatInterval = setInterval(() => {
+                 if (!ending && ws && ws.readyState === WebSocket.OPEN) {
+                     ws.send(JSON.stringify({ type: 'heartbeat' }));
+                 }
+             }, 10000);
+         }
+
+         function stopHeartbeat() {
+             if (heartbeatInterval) {
+                 clearInterval(heartbeatInterval);
+                 heartbeatInterval = null;
+             }
+         }
+
+        async function sendFullRecording() {
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            ws.send(JSON.stringify({ type: 'full_audio_start' }));
+            const blob = new Blob(recordingChunks, { type: mediaRecorder?.mimeType || 'audio/webm' });
+            ws.send(await blob.arrayBuffer());
+            ws.send(JSON.stringify({ type: 'full_audio_end' }));
+            ws.send(JSON.stringify({ type: 'end' }));
+        }
+
         function handleServerMessage(event) {
-            // Pipecat may send audio frames or status messages over this socket.
             if (typeof event.data === 'string') {
                 try {
-                    const message = JSON.parse(event.data);
+                     const message = JSON.parse(event.data);
+                     if (message.type === 'progress') {
+                         const completed = message.completed || [];
+                         const phaseLabels = {
+                             clarifying: 'Sarah is asking for a little more detail',
+                             discussion: 'Conversation in progress',
+                             task: `Task ${message.task} of ${message.total || 4}`,
+                         };
+                         document.querySelector('.task-indicator').textContent =
+                             phaseLabels[message.phase] || phaseLabels.task;
+                         document.querySelectorAll('.task-steps .step').forEach((step, index) => {
+                             const number = index + 1;
+                             step.classList.toggle('done', completed.includes(number));
+                             step.classList.toggle('current', number === message.task && !completed.includes(number));
+                         });
+                         return;
+                     }
+                     if (message.type === 'task') {
+                         const total = message.total || 4;
+                         document.querySelector('.task-text').textContent = message.text;
+                         document.querySelector('.task-indicator').textContent = message.follow_up
+                             ? `Follow-up question · Task ${message.task}`
+                             : `Task ${message.task} of ${total}`;
+                         if (message.phase === 'clarifying') {
+                             document.querySelector('.task-indicator').textContent =
+                                 'Sarah is asking for a little more detail';
+                         }
+                        return;
+                    }
+                    if (message.type === 'audio_start') {
+                        audioSampleRate = message.sample_rate || 24000;
+                        audioChannels = message.channels || 1;
+                        candidateListening = false;
+                        setSpeaking(true);
+                        return;
+                    }
+                    if (message.type === 'audio_end') {
+                        // Wait until every queued PCM buffer has finished
+                        // playing before Sarah's audio can trigger the VAD.
+                        candidateListening = false;
+                        audioQueue = audioQueue.then(() => {
+                            if (!ending && ws && ws.readyState === WebSocket.OPEN) {
+                                loudFrames = 0;
+                                speechActive = false;
+                                setSpeaking(false);
+                                ws.send(JSON.stringify({ type: 'ready_for_candidate' }));
+                            }
+                        });
+                        return;
+                    }
+                     if (message.type === 'conversation_complete') {
+                         ending = true;
+                         finishInterview();
+                         return;
+                     }
+                     if (message.type === 'conversation_terminated') {
+                         ending = true;
+                         sessionTerminated = true;
+                         stopLiveAudioStream();
+                         const terminationText = message.reason === 'abusive_language'
+                             ? 'The interview ended because the conversation was not respectful.'
+                             : 'The interview ended because the assessment questions were not answered.';
+                         document.getElementById('termination-text').textContent = terminationText;
+                         showStep('step-terminated');
+                         if (silenceTimer) clearTimeout(silenceTimer);
+                         candidateListening = false;
+                         if (turnRecorder && turnRecorder.state !== 'inactive') turnRecorder.stop();
+                         if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                             mediaRecorder.stop();
+                         } else if (ws && ws.readyState === WebSocket.OPEN) {
+                             ws.send(JSON.stringify({ type: 'end' }));
+                         }
+                         return;
+                     }
+                     if (message.type === 'server_error') {
+                         sessionFailed = true;
+                         ending = true;
+                         stopHeartbeat();
+                         stopLiveAudioStream();
+                         stopTimer();
+                         if (silenceTimer) clearTimeout(silenceTimer);
+                         candidateListening = false;
+                         if (turnRecorder && turnRecorder.state !== 'inactive') {
+                             turnRecorder.onstop = null;
+                             turnRecorder.stop();
+                         }
+                         if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                             mediaRecorder.onstop = null;
+                             mediaRecorder.stop();
+                         }
+                         showError(message.message || 'Sarah could not process that answer. Please try again.');
+                         if (ws && ws.readyState === WebSocket.OPEN) ws.close(1011, 'server error');
+                         return;
+                     }
+                     if (message.type === 'live_error') {
+                         ending = true;
+                         stopLiveAudioStream();
+                         stopTimer();
+                         showError(message.message || 'Sarah is temporarily unavailable. Please try again.');
+                         if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                             mediaRecorder.stop();
+                         } else if (ws && ws.readyState === WebSocket.OPEN) {
+                             ws.send(JSON.stringify({ type: 'end' }));
+                         }
+                         return;
+                     }
+                    if (message.type === 'follow_up') {
+                        document.querySelector('.task-indicator').textContent = `Follow-up question · Task ${message.task}`;
+                        return;
+                    }
                     if (message.type === 'status') {
-                        document.querySelector('.task-indicator').textContent = message.text;
+                        document.querySelector('.task-indicator').textContent = message.audio_error
+                            ? 'Sarah audio unavailable. You can continue speaking.'
+                            : message.text;
+                        if (message.audio_error) {
+                            setSpeaking(false);
+                            if (ws && ws.readyState === WebSocket.OPEN) {
+                                ws.send(JSON.stringify({ type: 'ready_for_candidate' }));
+                            }
+                        } else if (message.speaking !== false) {
+                            setSpeaking(true);
+                        }
                     }
                 } catch (e) {
                     // Ignore non-JSON status frames.
                 }
+            } else if (event.data instanceof ArrayBuffer) {
+                 const generation = audioGeneration;
+                 audioQueue = audioQueue.then(() => playPcmAudio(event.data, audioSampleRate, audioChannels, generation));
             }
         }
 
-        function handleInterviewClose(event) {
-            stopTimer();
-            if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
-            if (mediaStream) mediaStream.getTracks().forEach(track => track.stop());
+        async function playPcmAudio(buffer, sampleRate, channels, generation) {
+             if (generation !== audioGeneration || ending) return;
+            if (!audioContext) audioContext = new AudioContext();
+            if (audioContext.state === 'suspended') await audioContext.resume();
+            const pcm = new Int16Array(buffer);
+            const frameCount = Math.floor(pcm.length / channels);
+            const audioBuffer = audioContext.createBuffer(channels, frameCount, sampleRate);
+            for (let channel = 0; channel < channels; channel++) {
+                const output = audioBuffer.getChannelData(channel);
+                for (let i = 0; i < frameCount; i++) output[i] = pcm[i * channels + channel] / 32768;
+            }
+             const source = audioContext.createBufferSource();
+             source.buffer = audioBuffer;
+             source.connect(audioContext.destination);
+             activeAudioSources.add(source);
+             await new Promise(resolve => {
+                 source.onended = () => {
+                     activeAudioSources.delete(source);
+                     resolve();
+                 };
+                 source.start();
+             });
+        }
 
-            if (event.code !== 1000 && retryCount < 1) {
+        function setSpeaking(isSpeaking) {
+            candidateListening = !isSpeaking;
+            document.getElementById('sarah-orb').classList.toggle('speaking', isSpeaking);
+            document.getElementById('sarah-label').textContent = isSpeaking ? 'Sarah is speaking…' : 'Your turn';
+        }
+
+        function handleInterviewClose(event) {
+             stopHeartbeat();
+             stopTimer();
+             stopLiveAudioStream();
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+             if (mediaStream) mediaStream.getTracks().forEach(track => track.stop());
+
+             if (sessionTerminated) {
+                 showStep('step-terminated');
+                 return;
+             }
+             if (sessionFailed) return;
+            if (event.code !== 1000 && !ending && retryCount < 1) {
                 showStep('step-retry');
                 return;
             }
@@ -215,7 +609,8 @@
         }
 
         function handleError() {
-            stopTimer();
+             stopHeartbeat();
+             stopTimer();
             if (retryCount < 1) {
                 showStep('step-retry');
             } else {
@@ -226,6 +621,21 @@
         async function retryInterview() {
             retryCount++;
             await startInterview();
+        }
+
+        function finishInterview() {
+            ending = true;
+            const finishButton = document.getElementById('finish-btn');
+            finishButton.disabled = true;
+            finishButton.textContent = 'Finishing...';
+            candidateListening = false;
+            if (silenceTimer) clearTimeout(silenceTimer);
+            if (turnRecorder && turnRecorder.state !== 'inactive') endTurnRecording();
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                mediaRecorder.stop();
+            } else if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'end' }));
+            }
         }
 
         let seconds = 0;

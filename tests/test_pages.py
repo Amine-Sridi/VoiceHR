@@ -8,6 +8,8 @@ def test_admin_page_is_available(client):
     response = client.get("/admin")
     assert response.status_code == 200
     assert "VoiceHR Admin" in response.text
+    assert "Completed Reports" in response.text
+    assert "Retry Evaluation" in response.text
 
 
 def test_candidate_page_is_available(client):

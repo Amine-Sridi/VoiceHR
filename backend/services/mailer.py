@@ -1,9 +1,12 @@
+import asyncio
+
 import httpx
 
 from backend.core.config import settings
 
 
 async def send_report_email(candidate_name: str, admin_email: str, report_link: str, scores: dict):
+    timeout_seconds = getattr(settings, "report_email_timeout_seconds", 180.0)
     payload = {
         "from": f"VoiceHR <onboarding@{settings.resend_api_key}>",
         "to": [admin_email],
@@ -17,13 +20,19 @@ async def send_report_email(candidate_name: str, admin_email: str, report_link: 
         """,
     }
 
-    async with httpx.AsyncClient() as client:
-        resp = await client.post(
-            "https://api.resend.com/emails",
-            headers={
-                "Authorization": f"Bearer {settings.resend_api_key}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-        )
-        return resp.status_code == 200
+    async def deliver():
+        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+            resp = await client.post(
+                "https://api.resend.com/emails",
+                headers={
+                    "Authorization": f"Bearer {settings.resend_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            return resp.status_code == 200
+
+    try:
+        return await asyncio.wait_for(deliver(), timeout=timeout_seconds)
+    except (asyncio.TimeoutError, httpx.HTTPError):
+        return False

@@ -44,9 +44,10 @@
         .loading { text-align: center; padding: 3rem; color: #666; }
         h3 { margin-bottom: 0.8rem; }
     </style>
+    <link rel="stylesheet" href="/theme.css">
 </head>
-<body>
-    <div class="container" id="app">
+<body class="linen-page">
+    <div class="report-wrap" id="app">
         <div class="loading" id="loading">Loading report...</div>
     </div>
 
@@ -85,61 +86,66 @@
 
             let html = '';
 
-            html += `<div class="card">
-                <h1>${r.candidate_name}</h1>
+            html += `<div class="report-card report-header">
+                <h1 class="heading">${r.candidate_name}</h1>
                 <span class="badge ${langClass}">${langLabel}</span>
                 <span style="color:#666;margin-left:0.5rem;">${date}</span>
             </div>`;
 
+            if (r.status === 'terminated') {
+                const reason = r.termination_reason === 'abusive_language'
+                    ? 'The interview ended because the conversation was not respectful.'
+                    : 'The interview ended because the assessment questions were not answered.';
+                html += `<div class="report-card"><div class="inconclusive-banner"><span class="inconclusive-label">Interview terminated</span><p class="inconclusive-body">${reason}</p></div></div>`;
+            }
+
+            html += `<div class="report-card"><p class="meta">${r.assessment_type || 'B2-style estimate; not an official language certification.'}</p></div>`;
+
             if (r.inconclusive) {
-                html += `<div class="card"><div class="inconclusive-banner">INCONCLUSIVE — Interview did not meet minimum requirements</div></div>`;
+                html += `<div class="report-card"><div class="inconclusive-banner"><span class="inconclusive-label">Inconclusive</span><p class="inconclusive-body">The interview was too short for a reliable assessment. Confidence: ${r.confidence || 'Low'}. Raw transcript is available below.</p></div></div>`;
             } else {
-                html += `<div class="card" style="text-align:center;">
-                    <div class="score-big">${r.overall_score ?? 'N/A'}</div>
-                    <div style="margin:0.5rem 0;">
-                        <span class="badge cefr-badge cefr-${(r.cefr_level||'').toLowerCase()}">${r.cefr_level || 'N/A'}</span>
-                        <span class="badge confidence-${r.confidence}">${r.confidence || 'N/A'} confidence</span>
-                    </div>
+                html += `<div class="report-card">
+                    <div class="score-row"><span class="score-num">${r.overall_score ?? 'N/A'}</span><span class="score-cefr">${r.cefr_level || 'N/A'}</span><span class="score-conf">${r.confidence || 'N/A'} confidence</span></div>
                 </div>`;
             }
 
             if (r.dimensions) {
-                html += `<div class="card"><h3>Dimension Scores</h3>`;
+                html += `<div class="report-card"><h3>Dimension Scores</h3>`;
                 const dims = [
-                    ['Fluency & Coherence', r.dimensions.fluency],
-                    ['Vocabulary', r.dimensions.vocabulary],
-                    ['Grammar', r.dimensions.grammar],
-                    ['Pronunciation', r.dimensions.pronunciation],
-                    ['Comprehension', r.dimensions.comprehension]
+                    ['Interaction & Comprehension', r.dimensions.interaction_comprehension ?? r.dimensions.comprehension],
+                    ['Fluency & Coherence', r.dimensions.fluency_coherence ?? r.dimensions.fluency],
+                    ['Grammar & Language Control', r.dimensions.grammar_language_control ?? r.dimensions.grammar],
+                    ['Vocabulary & Range', r.dimensions.vocabulary_range ?? r.dimensions.vocabulary],
+                    ['Pronunciation & Intelligibility', r.dimensions.pronunciation_intelligibility ?? r.dimensions.pronunciation]
                 ];
                 for (const [label, score] of dims) {
-                    html += `<div class="dimension">
-                        <span class="label">${label}</span>
-                        <div class="bar-track"><div class="bar" style="width:${score || 0}%;background:${barColor(score)}"></div></div>
-                        <span class="value">${score ?? '—'}</span>
+                    html += `<div class="dim-row">
+                        <span class="dim-label">${label}</span>
+                        <div class="dim-track"><div class="dim-fill" style="width:${score || 0}%;background:${barColor(score)}"></div></div>
+                        <span class="dim-val">${score ?? '—'}</span>
                     </div>`;
                 }
                 html += `</div>`;
             }
 
             if (r.strengths && r.strengths.length) {
-                html += `<div class="card"><h3>Strengths</h3><ul class="strengths">`;
+                html += `<div class="report-card"><h3>Strengths</h3>`;
                 for (const s of r.strengths) {
-                    html += `<li>${s.timestamp ? `[${s.timestamp}] ` : ''}${s.text}</li>`;
+                    html += `<div class="strength-card"><div class="strength-header"><span class="strength-label">Strength</span><span class="strength-time">${s.timestamp || ''}</span></div><p class="strength-quote">${s.text}</p></div>`;
                 }
-                html += `</ul></div>`;
+                html += `</div>`;
             }
 
             if (r.concerns && r.concerns.length) {
-                html += `<div class="card"><h3>Concerns</h3><ul class="concerns">`;
+                html += `<div class="report-card"><h3>Concerns</h3>`;
                 for (const c of r.concerns) {
-                    html += `<li>${c.timestamp ? `[${c.timestamp}] ` : ''}${c.text}</li>`;
+                    html += `<div class="concern-card"><div class="concern-header"><span class="concern-label">Concern</span><span class="concern-time">${c.timestamp || ''}</span></div><p class="concern-quote">${c.text}</p></div>`;
                 }
-                html += `</ul></div>`;
+                html += `</div>`;
             }
 
             if (r.evidence && r.evidence.length) {
-                html += `<div class="card"><h3>Evidence</h3><table>
+                html += `<div class="report-card"><h3>Evidence</h3><table class="report-table">
                     <tr><th>Timestamp</th><th>Quote</th><th>Dimension</th><th>Note</th></tr>`;
                 for (const e of r.evidence) {
                     html += `<tr><td>${e.timestamp || ''}</td><td>"${e.quote || ''}"</td><td>${e.dimension || ''}</td><td>${e.note || ''}</td></tr>`;
@@ -148,14 +154,37 @@
             }
 
             if (r.stats) {
-                const speakMin = r.stats.candidate_speaking_time ? Math.floor(r.stats.candidate_speaking_time / 60) + 'm' : 'N/A';
-                html += `<div class="card"><div class="stats-row">
-                    <div class="stat"><div class="stat-value">${speakMin}</div><div class="stat-label">Speaking Time</div></div>
+                const formatDuration = seconds => {
+                    if (seconds == null) return 'N/A';
+                    const mins = Math.floor(seconds / 60);
+                    const secs = Math.round(seconds % 60);
+                    return `${mins}m ${String(secs).padStart(2, '0')}s`;
+                };
+                html += `<div class="report-card"><div class="stats-row">
+                    <div class="stat"><div class="stat-value">${formatDuration(r.stats.interview_duration_seconds ?? r.stats.duration_seconds)}</div><div class="stat-label">Interview Duration</div></div>
+                    <div class="stat"><div class="stat-value">${formatDuration(r.stats.candidate_speaking_duration_seconds ?? r.stats.candidate_speaking_time)}</div><div class="stat-label">Candidate Speaking</div></div>
                     <div class="stat"><div class="stat-value">${r.stats.word_count || 'N/A'}</div><div class="stat-label">Words</div></div>
                 </div></div>`;
             }
 
-            html += `<div class="card"><h3>Recording</h3><audio controls src="/recordings/${r.interview_id}.webm"></audio></div>`;
+            if (r.recording && r.recording.url) {
+                html += `<div class="report-card"><h3>Recording</h3><audio controls src="${r.recording.url}"></audio></div>`;
+            }
+
+            if (r.transcript && r.transcript.length) {
+                html += `<div class="report-card"><h3>Transcript</h3><div class="transcript-list">`;
+                for (const turn of r.transcript) {
+                    const timestampValue = String(turn.timestamp || '0');
+                    const parsedSeconds = timestampValue.includes(':')
+                        ? timestampValue.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+                        : Number(timestampValue);
+                    const seconds = Number.isFinite(parsedSeconds) ? parsedSeconds : 0;
+                    const timestamp = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+                    const candidate = turn.role === 'user' || turn.role === 'candidate';
+                    html += `<div class="transcript-turn"><span class="turn-ts">${timestamp}</span><span class="turn-who">${candidate ? 'Candidate' : 'Sarah'}</span><span class="turn-text">${turn.text || ''}</span></div>`;
+                }
+                html += `</div></div>`;
+            }
 
             document.getElementById('app').innerHTML = html;
         }

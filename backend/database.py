@@ -6,6 +6,35 @@ def init_db():
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
+    existing_interviews = cursor.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'interviews'"
+    ).fetchone()
+    if existing_interviews and "'terminated'" not in (existing_interviews[0] or ""):
+        cursor.execute("ALTER TABLE interviews RENAME TO interviews_legacy")
+        cursor.execute("""
+            CREATE TABLE interviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                token TEXT UNIQUE NOT NULL,
+                candidate_name TEXT NOT NULL,
+                candidate_email TEXT NOT NULL,
+                language TEXT NOT NULL CHECK(language IN ('en', 'fr')),
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'completed', 'inconclusive', 'terminated')),
+                vapi_call_id TEXT,
+                retry_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                started_at TEXT,
+                completed_at TEXT
+            )
+        """)
+        cursor.execute(
+            """INSERT INTO interviews
+               SELECT id, token, candidate_name, candidate_email, language, status,
+                      vapi_call_id, retry_count, created_at, expires_at, started_at, completed_at
+               FROM interviews_legacy"""
+        )
+        cursor.execute("DROP TABLE interviews_legacy")
+
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS interviews (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -13,7 +42,7 @@ def init_db():
             candidate_name TEXT NOT NULL,
             candidate_email TEXT NOT NULL,
             language TEXT NOT NULL CHECK(language IN ('en', 'fr')),
-            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'completed', 'inconclusive')),
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'completed', 'inconclusive', 'terminated')),
             vapi_call_id TEXT,
             retry_count INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
@@ -52,13 +81,28 @@ def init_db():
             comprehension_score INTEGER,
             strengths TEXT,
             concerns TEXT,
-            evidence TEXT,
-            candidate_speaking_time INTEGER,
-            word_count INTEGER,
-            created_at TEXT NOT NULL,
-            FOREIGN KEY (interview_id) REFERENCES interviews(id)
-        )
-    """)
+             evidence TEXT,
+             candidate_speaking_time INTEGER,
+             word_count INTEGER,
+             evaluation_status TEXT NOT NULL DEFAULT 'completed',
+             evaluation_error TEXT,
+             created_at TEXT NOT NULL,
+             FOREIGN KEY (interview_id) REFERENCES interviews(id)
+         )
+     """)
+
+    # Add evaluator state to databases created before hosted evaluation was
+    # introduced, then classify existing null-score reports for retry.
+    report_columns = {row[1] for row in cursor.execute("PRAGMA table_info(reports)").fetchall()}
+    if "evaluation_status" not in report_columns:
+        cursor.execute("ALTER TABLE reports ADD COLUMN evaluation_status TEXT NOT NULL DEFAULT 'pending'")
+    if "evaluation_error" not in report_columns:
+        cursor.execute("ALTER TABLE reports ADD COLUMN evaluation_error TEXT")
+    cursor.execute(
+        """UPDATE reports SET evaluation_status = CASE
+               WHEN overall_score IS NULL THEN 'failed' ELSE 'completed' END
+           WHERE evaluation_status = 'pending'"""
+    )
 
     conn.commit()
     conn.close()

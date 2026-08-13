@@ -203,6 +203,11 @@ def health(db=Depends(get_db)):
         "status": "ok",
         "db": "connected",
         "evaluator_provider": getattr(settings, "llm_provider", "ollama"),
+        "evaluator_model": getattr(
+            settings, "gemini_evaluation_model",
+            getattr(settings, "gemini_model", "gemini-2.5-flash"),
+        ),
+        "gemini_live_model": getattr(settings, "gemini_live_model", "gemini-3.1-flash-live-preview"),
         "gemini_configured": bool(getattr(settings, "gemini_api_key", None)),
         "ollama": ollama,
         "ollama_model": getattr(settings, "ollama_model", "llama3.3"),

@@ -103,7 +103,7 @@ Marks interview as active. Called by the frontend just before opening the WebSoc
 **Logic:**
 1. Re-validate token (same checks as GET)
 2. Update `status = active`, record `started_at`
-3. Return `{ "ws_url": "ws://localhost:8000/ws/interview/{token}" }`
+3. Return a WebSocket URL using the request host and `ws`/`wss` scheme.
 
 No Vapi credentials needed — the WebSocket URL is all the frontend requires.
 

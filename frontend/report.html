@@ -101,6 +101,15 @@
 
             html += `<div class="report-card"><p class="meta">${r.assessment_type || 'B2-style estimate; not an official language certification.'}</p></div>`;
 
+            if (r.evaluation_status === 'failed') {
+                html += `<div class="report-card"><div class="inconclusive-banner">
+                    <span class="inconclusive-label">Evaluation failed</span>
+                    <p class="inconclusive-body">The transcript and recording are available, but Gemini could not produce scores.</p>
+                    <p class="inconclusive-body">${r.evaluation_error || 'No provider error was recorded.'}</p>
+                    <button onclick="retryEvaluation()">Retry evaluation</button>
+                </div></div>`;
+            }
+
             if (r.inconclusive) {
                 html += `<div class="report-card"><div class="inconclusive-banner"><span class="inconclusive-label">Inconclusive</span><p class="inconclusive-body">The interview was too short for a reliable assessment. Confidence: ${r.confidence || 'Low'}. Raw transcript is available below.</p></div></div>`;
             } else {
@@ -187,6 +196,19 @@
             }
 
             document.getElementById('app').innerHTML = html;
+        }
+
+        async function retryEvaluation() {
+            try {
+                const res = await fetch(`/api/admin/reports/${reportToken}/retry`, { method: 'POST' });
+                if (!res.ok) {
+                    const body = await res.json().catch(() => ({}));
+                    throw new Error(body.detail || 'Retry failed.');
+                }
+                renderReport(await res.json());
+            } catch (error) {
+                alert(error.message);
+            }
         }
 
         loadReport();

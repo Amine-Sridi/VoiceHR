@@ -34,6 +34,23 @@ def test_get_report_not_found(client, db):
     assert response.status_code == 404
 
 
+def test_get_failed_report_exposes_evaluation_error(client, db):
+    token = create_interview(db, token="failed-report-interview", status="completed")
+    row = db.execute("SELECT id FROM interviews WHERE token = ?", (token,)).fetchone()
+    report_token = create_report(db, row["id"], report_token="failed-report")
+    db.execute(
+        "UPDATE reports SET overall_score = NULL, evaluation_status = 'failed', evaluation_error = ? "
+        "WHERE report_token = ?",
+        ("Gemini evaluator unavailable", report_token),
+    )
+    db.commit()
+
+    response = client.get(f"/api/report/{report_token}")
+    assert response.status_code == 200
+    assert response.json()["evaluation_status"] == "failed"
+    assert response.json()["evaluation_error"] == "Gemini evaluator unavailable"
+
+
 def test_terminated_interview_keeps_report_and_reason(client, db):
     token = create_interview(db, token="terminated-token", name="Rude Candidate", status="active")
     scores = {

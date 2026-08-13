@@ -122,7 +122,7 @@ async function startInterview() {
   ws = new WebSocket(ws_url);
   ws.binaryType = 'arraybuffer';
 
-  // Stream mic audio to server
+   // Stream mic audio to server after the WebSocket handshake
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
   mediaRecorder.ondataavailable = (e) => {

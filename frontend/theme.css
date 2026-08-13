@@ -275,7 +275,8 @@ body.linen-page {
 /* Interview */
 .midnight-page {
   position: relative;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   background:
     radial-gradient(circle at 50% -12%, rgba(117, 213, 231, .2), transparent 28rem),
     radial-gradient(circle at 12% 88%, rgba(142, 134, 232, .12), transparent 25rem),

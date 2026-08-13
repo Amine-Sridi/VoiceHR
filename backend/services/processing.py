@@ -21,7 +21,9 @@ async def process_interview(token: str, transcript: list[dict], audio_path: str 
 
         interview_id = row["id"]
         terminated = ended_reason in ("candidate_refused", "abusive_language")
-        inconclusive = terminated or duration_seconds < 300 or sum(1 for turn in transcript if turn.get("role") == "user") < 3
+        inconclusive = terminated or duration_seconds < 300 or sum(
+            1 for turn in transcript if turn.get("role") in ("user", "candidate")
+        ) < 3
         os.makedirs("storage/transcripts", exist_ok=True)
         transcript_path = f"storage/transcripts/{interview_id}.json"
         with open(transcript_path, "w", encoding="utf-8") as transcript_file:

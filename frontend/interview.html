@@ -22,7 +22,14 @@
         .task-indicator { text-align: center; color: #666; margin-bottom: 0.5rem; }
         .thank-you { text-align: center; }
         .thank-you h2 { color: #22c55e; }
-        .loading { text-align: center; padding: 2rem; }
+         .loading { text-align: center; padding: 2rem; }
+         .live-transcript { margin: 1rem 0; padding: 0.85rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; max-height: 180px; overflow-y: auto; text-align: left; }
+         .live-transcript-title { color: #64748b; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 0.5rem; }
+         .live-transcript-line { margin: 0.4rem 0; line-height: 1.4; }
+         .live-transcript-speaker { font-weight: 700; margin-right: 0.35rem; }
+         .live-transcript-line.sarah .live-transcript-speaker { color: #2563eb; }
+         .live-transcript-line.candidate .live-transcript-speaker { color: #7c3aed; }
+         .task-steps .step { display: block; }
     </style>
     <link rel="stylesheet" href="/theme.css">
 </head>
@@ -46,7 +53,7 @@
             </div>
             <label><input type="checkbox" id="consent-check" onchange="document.getElementById('consent-btn').disabled = !this.checked"> I agree to be recorded.</label>
             <br>
-            <button id="consent-btn" disabled onclick="showStep('step-mic')">Continue</button>
+            <button id="consent-btn" disabled onclick="enterMicStep()">Continue</button>
         </div>
 
         <div class="step" id="step-mic">
@@ -63,9 +70,13 @@
         <div class="step" id="step-interview">
              <div class="interview-shell">
                  <div class="interview-top"><span class="candidate-name" id="interview-candidate"></span><span class="elapsed-timer" id="timer">00:00</span></div>
-                 <div class="orb-wrap"><div class="orb speaking" id="sarah-orb"><div class="orb-core"></div></div><p class="orb-label" id="sarah-label">Sarah is speaking…</p></div>
+                  <div class="orb-wrap"><div class="orb speaking" id="sarah-orb"><div class="orb-core"></div></div><p class="orb-label" id="sarah-label">Connecting to Sarah…</p></div>
                  <div class="wave" id="wave"><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div></div>
-                   <div class="task-card"><p class="task-label task-indicator">Interview in progress</p><p class="task-text">Sarah will guide you through 4 tasks. Speak naturally and give Sarah examples when you can.</p><div class="task-steps"><div class="step current"></div><div class="step"></div><div class="step"></div><div class="step"></div></div></div>
+                    <div class="task-card"><p class="task-label task-indicator">Interview in progress</p><p class="task-text">Sarah will guide you through 4 tasks. Speak naturally and give Sarah examples when you can.</p><div class="task-steps"><div class="step current"></div><div class="step"></div><div class="step"></div><div class="step"></div></div></div>
+                    <div class="live-transcript" id="live-transcript" aria-live="polite" aria-label="Live transcript">
+                        <p class="live-transcript-title">Live transcript</p>
+                        <div id="live-transcript-lines"><p style="color:#64748b;font-size:0.9rem;">Your conversation will appear here.</p></div>
+                    </div>
                  <button id="finish-btn" onclick="finishInterview()">Finish Interview</button>
              </div>
         </div>
@@ -105,7 +116,7 @@
          let liveAudioGain = null;
          let livePcmChunks = [];
          let livePcmSamples = 0;
-         const livePcmChunkSize = 1600; // 100 ms at 16 kHz
+         const livePcmChunkSize = 4000; // 250 ms at 16 kHz
         let mediaRecorder = null;
         let mediaStream = null;
         let micInputStream = null;
@@ -117,12 +128,13 @@
         let audioContext = null;
         let analyser = null;
          let ending = false;
-          let sessionTerminated = false;
-          let sessionFailed = false;
+           let sessionTerminated = false;
+           let sessionFailed = false;
+           let liveFailure = false;
         let audioQueue = Promise.resolve();
         let audioSampleRate = 24000;
         let audioChannels = 1;
-         let candidateListening = false;
+          let candidateListening = false;
          let speechActive = false;
          let audioGeneration = 0;
          const activeAudioSources = new Set();
@@ -132,11 +144,86 @@
          let modelsReady = false;
          let preparePromise = null;
          let heartbeatInterval = null;
+          let liveActivityActive = false;
+          let liveSilenceSince = 0;
+          let liveConnected = false;
+          let sessionGeneration = 0;
+          let firstAudioReceivedGeneration = 0;
+          let liveBinaryFrameCount = 0;
+          let liveBinaryByteCount = 0;
+          let liveTranscriptCurrent = null;
+          const liveSpeechThreshold = 0.018;
+          const liveSilenceDuration = 1000;
 
-        function showStep(id) {
-            document.querySelectorAll('.step').forEach(s => s.classList.remove('active'));
-            document.getElementById(id).classList.add('active');
-        }
+          function sendPendingLivePcm() {
+              if (!livePcmSamples || !liveConnected || !candidateListening || !ws || ws.readyState !== WebSocket.OPEN) return;
+              const chunk = new Int16Array(livePcmSamples);
+              let offset = 0;
+              for (const pcmChunk of livePcmChunks) {
+                  chunk.set(pcmChunk, offset);
+                  offset += pcmChunk.length;
+              }
+              livePcmChunks = [];
+              livePcmSamples = 0;
+              wsSend(chunk.buffer);
+          }
+
+         /** Safely send a message over the WebSocket, silently dropping
+          *  if the socket is not OPEN (prevents race-condition errors
+          *  when the connection closes between a guard check and send). */
+         function wsSend(data) {
+             try {
+                 if (ws && ws.readyState === WebSocket.OPEN) ws.send(data);
+             } catch (e) {
+                 console.warn('wsSend failed:', e);
+             }
+         }
+
+         function showStep(id) {
+             document.querySelectorAll('.step').forEach(s => s.classList.remove('active'));
+             document.getElementById(id).classList.add('active');
+         }
+
+         function resetLiveTranscript() {
+             liveTranscriptCurrent = null;
+             const lines = document.getElementById('live-transcript-lines');
+             if (lines) {
+                 lines.innerHTML = '<p style="color:#64748b;font-size:0.9rem;">Your conversation will appear here.</p>';
+             }
+         }
+
+          function renderLiveTranscriptEvent(message) {
+              const lines = document.getElementById('live-transcript-lines');
+              if (!lines) return;
+              const role = message.role === 'assistant'
+                  ? 'sarah'
+                  : message.role === 'user' || message.role === 'candidate'
+                      ? 'candidate'
+                      : null;
+              if (!role) {
+                  console.warn('[VoiceHR] Ignoring transcript with unknown role', message);
+                  return;
+              }
+             if (message.type === 'transcript_delta' && message.text) {
+                 if (!liveTranscriptCurrent || liveTranscriptCurrent.role !== role) {
+                     if (lines.children.length === 1 && lines.children[0].tagName === 'P') lines.innerHTML = '';
+                     const line = document.createElement('p');
+                     line.className = `live-transcript-line ${role}`;
+                     const speaker = document.createElement('span');
+                     speaker.className = 'live-transcript-speaker';
+                     speaker.textContent = role === 'sarah' ? 'Sarah:' : 'You:';
+                     const text = document.createElement('span');
+                     line.append(speaker, text);
+                     lines.appendChild(line);
+                     liveTranscriptCurrent = { role, textElement: text };
+                 }
+                 liveTranscriptCurrent.textElement.textContent += message.text;
+                 const transcript = document.getElementById('live-transcript');
+                 if (transcript) transcript.scrollTop = transcript.scrollHeight;
+             } else if (message.type === 'transcript_turn_end') {
+                 if (liveTranscriptCurrent && liveTranscriptCurrent.role === role) liveTranscriptCurrent = null;
+             }
+         }
 
         async function validateToken() {
             if (!token) {
@@ -222,8 +309,35 @@
             }
         }
 
-        async function startInterview() {
-            showStep('step-interview');
+        async function enterMicStep() {
+            showStep('step-mic');
+            if (audioContext && audioContext.state === 'suspended') {
+                try {
+                    await audioContext.resume();
+                } catch (error) {
+                    console.warn('[VoiceHR] Could not resume microphone audio context', error);
+                }
+            }
+            updateStartButton();
+        }
+
+         async function startInterview() {
+             const generation = ++sessionGeneration;
+             if (ws && ws.readyState !== WebSocket.CLOSED) ws.close(1000, 'starting new session');
+             recordingChunks = [];
+              liveConnected = false;
+              candidateListening = false;
+              audioQueue = Promise.resolve();
+              resetLiveTranscript();
+             activeAudioSources.forEach(source => {
+                 try { source.stop(); } catch (e) { /* already ended */ }
+             });
+              activeAudioSources.clear();
+              firstAudioReceivedGeneration = 0;
+              liveBinaryFrameCount = 0;
+              liveBinaryByteCount = 0;
+              console.info('[VoiceHR] interview startup', { generation });
+             showStep('step-interview');
             startTimer();
             if (audioContext && audioContext.state === 'suspended') {
                 await audioContext.resume();
@@ -239,32 +353,53 @@
                  const session = await res.json();
                  liveMode = Boolean(session.live_audio);
                  const { ws_url } = session;
-                 ws = new WebSocket(ws_url.replace(/^http/, 'ws'));
-                 ws.binaryType = 'arraybuffer';
-                 ws.onopen = () => {
-                     startHeartbeat();
-                     startAudioStream();
+                  const socket = new WebSocket(ws_url.replace(/^http/, 'ws'));
+                  ws = socket;
+                  socket.binaryType = 'arraybuffer';
+                  socket.onopen = () => {
+                      if (generation !== sessionGeneration || ws !== socket) return;
+                      console.info('[VoiceHR] WebSocket open', { generation, at: performance.now() });
+                      startHeartbeat();
+                      startAudioStream(generation);
+                  };
+                 socket.onmessage = event => {
+                     if (generation === sessionGeneration && ws === socket) handleServerMessage(event);
                  };
-                ws.onmessage = handleServerMessage;
-                ws.onclose = handleInterviewClose;
-                ws.onerror = handleError;
+                 socket.onclose = event => {
+                     if (generation === sessionGeneration && ws === socket) handleInterviewClose(event);
+                 };
+                 socket.onerror = event => {
+                     if (generation === sessionGeneration && ws === socket) handleError(event);
+                 };
             } catch (e) {
                 stopTimer();
                 showError('Failed to start interview. Please try again.');
             }
         }
 
-        async function startAudioStream() {
-            try {
-                mediaStream = micInputStream || await navigator.mediaDevices.getUserMedia({ audio: true });
-                mediaRecorder = new MediaRecorder(mediaStream);
-                mediaRecorder.ondataavailable = (event) => {
-                    if (event.data.size) recordingChunks.push(event.data);
-                };
-                mediaRecorder.onstop = sendFullRecording;
-                mediaRecorder.start();
-                if (liveMode) {
-                    await startLiveAudioStream();
+         async function startAudioStream(generation) {
+             try {
+                 if (generation !== sessionGeneration) return;
+                 const micEnded = micInputStream && micInputStream.getTracks().every(track => track.readyState === 'ended');
+                 mediaStream = !micInputStream || micEnded
+                     ? await navigator.mediaDevices.getUserMedia({ audio: true })
+                     : micInputStream;
+                  micInputStream = mediaStream;
+                  const socket = ws;
+                  console.info('[VoiceHR] audio stream setup', { generation, sampleRate: audioContext?.sampleRate });
+                 const attemptChunks = [];
+                 recordingChunks = attemptChunks;
+                 const recorder = new MediaRecorder(mediaStream);
+                 mediaRecorder = recorder;
+                 recorder.ondataavailable = (event) => {
+                     if (event.data.size) attemptChunks.push(event.data);
+                 };
+                 recorder.onstop = () => sendFullRecording(
+                     attemptChunks, recorder.mimeType, socket, generation,
+                 );
+                 recorder.start();
+                 if (liveMode) {
+                     await startLiveAudioStream(generation);
                 } else {
                     startVoiceActivityMonitor();
                 }
@@ -274,8 +409,9 @@
             }
         }
 
-        async function startLiveAudioStream() {
-            if (!audioContext || !mediaStream || !ws || ws.readyState !== WebSocket.OPEN) return;
+         async function startLiveAudioStream(generation) {
+             if (generation !== sessionGeneration || !audioContext || !mediaStream || !ws || ws.readyState !== WebSocket.OPEN) return;
+             const processorName = `voicehr-input-${generation}`;
             const workletSource = `class VoiceHrInputProcessor extends AudioWorkletProcessor {
                 process(inputs) {
                     const channel = inputs[0] && inputs[0][0];
@@ -283,37 +419,59 @@
                     return true;
                 }
             }
-            registerProcessor('voicehr-input', VoiceHrInputProcessor);`;
+             registerProcessor('${processorName}', VoiceHrInputProcessor);`;
             const workletUrl = URL.createObjectURL(new Blob([workletSource], { type: 'application/javascript' }));
             await audioContext.audioWorklet.addModule(workletUrl);
             URL.revokeObjectURL(workletUrl);
             const source = audioContext.createMediaStreamSource(mediaStream);
-             const processor = new AudioWorkletNode(audioContext, 'voicehr-input');
+             const processor = new AudioWorkletNode(audioContext, processorName);
             const silentGain = audioContext.createGain();
             silentGain.gain.value = 0;
              processor.port.onmessage = event => {
-                 if (ending || !ws || ws.readyState !== WebSocket.OPEN) return;
-                 const input = event.data;
-                 const ratio = audioContext.sampleRate / 16000;
+                  if (ending || generation !== sessionGeneration || !liveConnected || !ws || ws.readyState !== WebSocket.OPEN) return;
+                   const input = event.data;
+                  if (!candidateListening) {
+                      liveActivityActive = false;
+                      liveSilenceSince = 0;
+                      livePcmChunks = [];
+                      livePcmSamples = 0;
+                      return;
+                  }
+                   let energy = 0;
+                  for (let index = 0; index < input.length; index++) energy += input[index] * input[index];
+                   const speakingNow = Math.sqrt(energy / input.length) >= liveSpeechThreshold;
+                   const now = performance.now();
+                   let shouldEndStream = false;
+                  if (speakingNow) {
+                      liveSilenceSince = 0;
+                      if (!liveActivityActive) {
+                          liveActivityActive = true;
+                      }
+                  } else if (liveActivityActive && !speakingNow) {
+                      if (!liveSilenceSince) liveSilenceSince = now;
+                       if (now - liveSilenceSince >= liveSilenceDuration) {
+                            liveActivityActive = false;
+                            liveSilenceSince = 0;
+                            shouldEndStream = true;
+                       }
+                  }
+                  const ratio = audioContext.sampleRate / 16000;
                  const output = new Int16Array(Math.floor(input.length / ratio));
                 for (let index = 0; index < output.length; index++) {
                      const sample = input[Math.min(input.length - 1, Math.floor(index * ratio))];
                      output[index] = Math.max(-1, Math.min(1, sample)) * 32767;
                  }
-                livePcmChunks.push(output);
-                livePcmSamples += output.length;
-                if (livePcmSamples < livePcmChunkSize) return;
-                const chunk = new Int16Array(livePcmSamples);
-                let offset = 0;
-                for (const pcmChunk of livePcmChunks) {
-                    chunk.set(pcmChunk, offset);
-                    offset += pcmChunk.length;
-                }
-                livePcmChunks = [];
-                livePcmSamples = 0;
-                if (ws && ws.readyState === WebSocket.OPEN && !ending) {
-                    ws.send(chunk.buffer);
-                }
+                 livePcmChunks.push(output);
+                 livePcmSamples += output.length;
+                 if (shouldEndStream) {
+                     sendPendingLivePcm();
+                     if (liveConnected && candidateListening) {
+                         wsSend(JSON.stringify({ type: 'audio_stream_end' }));
+                     }
+                     return;
+                 }
+                 if (livePcmSamples < livePcmChunkSize) return;
+                 sendPendingLivePcm();
              };
             source.connect(processor);
             processor.connect(silentGain);
@@ -321,10 +479,16 @@
             liveAudioSource = source;
             liveAudioProcessor = processor;
             liveAudioGain = silentGain;
-            ws.send(JSON.stringify({ type: 'live_audio_start', sample_rate: 16000 }));
+            wsSend(JSON.stringify({ type: 'live_audio_start', sample_rate: 16000 }));
         }
 
-        function stopLiveAudioStream() {
+          function stopLiveAudioStream() {
+              sendPendingLivePcm();
+              if (liveActivityActive && liveConnected && ws && ws.readyState === WebSocket.OPEN) {
+                 wsSend(JSON.stringify({ type: 'audio_stream_end' }));
+             }
+             liveActivityActive = false;
+             liveSilenceSince = 0;
             if (liveAudioProcessor) liveAudioProcessor.disconnect();
             if (liveAudioSource) liveAudioSource.disconnect();
             if (liveAudioGain) liveAudioGain.disconnect();
@@ -349,11 +513,11 @@
                  if (candidateListening && speakingNow) {
                     if (silenceTimer) { clearTimeout(silenceTimer); silenceTimer = null; }
                     loudFrames++;
-                    if (!speechActive && loudFrames >= 4) {
-                        speechActive = true;
-                        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'speech_start' }));
-                        beginTurnRecording();
-                    }
+                     if (!speechActive && loudFrames >= 4) {
+                         speechActive = true;
+                         if (ws && ws.readyState === WebSocket.OPEN) wsSend(JSON.stringify({ type: 'speech_start' }));
+                         beginTurnRecording();
+                     }
                 } else if (candidateListening && speechActive && !speakingNow && !silenceTimer) {
                     silenceTimer = setTimeout(endTurnRecording, 1200);
                 } else if (!speakingNow) {
@@ -371,10 +535,10 @@
             turnRecorder.ondataavailable = event => { if (event.data.size) turnChunks.push(event.data); };
             turnRecorder.onstop = async () => {
                 if (!ws || ws.readyState !== WebSocket.OPEN) return;
-                ws.send(JSON.stringify({ type: 'turn_audio_start' }));
-                const blob = new Blob(turnChunks, { type: turnRecorder.mimeType || 'audio/webm' });
-                ws.send(await blob.arrayBuffer());
-                ws.send(JSON.stringify({ type: 'turn_audio_end' }));
+                 wsSend(JSON.stringify({ type: 'turn_audio_start' }));
+                 const blob = new Blob(turnChunks, { type: turnRecorder.mimeType || 'audio/webm' });
+                 wsSend(await blob.arrayBuffer());
+                 wsSend(JSON.stringify({ type: 'turn_audio_end' }));
             };
             turnRecorder.start();
         }
@@ -394,18 +558,18 @@
              });
              activeAudioSources.clear();
              setSpeaking(false);
-             if (ws && ws.readyState === WebSocket.OPEN) {
-                 ws.send(JSON.stringify({ type: 'barge_in' }));
-             }
+              if (ws && ws.readyState === WebSocket.OPEN) {
+                  wsSend(JSON.stringify({ type: 'barge_in' }));
+              }
          }
 
          function startHeartbeat() {
              stopHeartbeat();
-             heartbeatInterval = setInterval(() => {
-                 if (!ending && ws && ws.readyState === WebSocket.OPEN) {
-                     ws.send(JSON.stringify({ type: 'heartbeat' }));
-                 }
-             }, 10000);
+              heartbeatInterval = setInterval(() => {
+                  if (!ending && ws && ws.readyState === WebSocket.OPEN) {
+                      wsSend(JSON.stringify({ type: 'heartbeat' }));
+                  }
+              }, 5000);
          }
 
          function stopHeartbeat() {
@@ -415,20 +579,34 @@
              }
          }
 
-        async function sendFullRecording() {
-            if (!ws || ws.readyState !== WebSocket.OPEN) return;
-            ws.send(JSON.stringify({ type: 'full_audio_start' }));
-            const blob = new Blob(recordingChunks, { type: mediaRecorder?.mimeType || 'audio/webm' });
-            ws.send(await blob.arrayBuffer());
-            ws.send(JSON.stringify({ type: 'full_audio_end' }));
-            ws.send(JSON.stringify({ type: 'end' }));
+        async function sendFullRecording(chunks = recordingChunks, mimeType, socket = ws, generation = sessionGeneration) {
+            if (generation !== sessionGeneration || ws !== socket || !socket || socket.readyState !== WebSocket.OPEN) return;
+             wsSend(JSON.stringify({ type: 'full_audio_start' }));
+             const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+             wsSend(await blob.arrayBuffer());
+             wsSend(JSON.stringify({ type: 'full_audio_end' }));
+             wsSend(JSON.stringify({ type: 'end' }));
         }
 
         function handleServerMessage(event) {
             if (typeof event.data === 'string') {
-                try {
-                     const message = JSON.parse(event.data);
-                     if (message.type === 'progress') {
+                 try {
+                      const message = JSON.parse(event.data);
+                       if (message.type !== 'heartbeat') {
+                           console.info('[VoiceHR] Live server event', {
+                               type: message.type,
+                               role: message.role,
+                               candidateListening,
+                               liveConnected,
+                               generation: sessionGeneration,
+                           });
+                       }
+                       if (message.type === 'transcript_delta' || message.type === 'transcript_turn_end') {
+                           console.debug('[VoiceHR] transcript event', message.type, message.role, message.text || '');
+                           renderLiveTranscriptEvent(message);
+                           return;
+                      }
+                      if (message.type === 'progress') {
                          const completed = message.completed || [];
                          const phaseLabels = {
                              clarifying: 'Sarah is asking for a little more detail',
@@ -456,27 +634,48 @@
                          }
                         return;
                     }
-                    if (message.type === 'audio_start') {
+                     if (message.type === 'audio_start') {
                         audioSampleRate = message.sample_rate || 24000;
                         audioChannels = message.channels || 1;
-                        candidateListening = false;
-                        setSpeaking(true);
-                        return;
+                         candidateListening = false;
+                         setSpeaking(true);
+                         console.info('[VoiceHR] Sarah audio started', { generation: sessionGeneration, at: performance.now() });
+                         return;
                     }
-                    if (message.type === 'audio_end') {
-                        // Wait until every queued PCM buffer has finished
-                        // playing before Sarah's audio can trigger the VAD.
-                        candidateListening = false;
-                        audioQueue = audioQueue.then(() => {
-                            if (!ending && ws && ws.readyState === WebSocket.OPEN) {
-                                loudFrames = 0;
-                                speechActive = false;
-                                setSpeaking(false);
-                                ws.send(JSON.stringify({ type: 'ready_for_candidate' }));
-                            }
-                        });
-                        return;
-                    }
+                      if (message.type === 'audio_end') {
+                          // Do not let candidate speech overlap buffered Sarah
+                          // audio. WebSocket ordering guarantees that all PCM
+                          // chunks are already queued before audio_end arrives.
+                          candidateListening = false;
+                          audioQueue = audioQueue.then(() => {
+                              if (!ending && ws && ws.readyState === WebSocket.OPEN) {
+                                  loudFrames = 0;
+                                  speechActive = false;
+                                  setSpeaking(false);
+                                  candidateListening = true;
+                                  if (!liveMode) wsSend(JSON.stringify({ type: 'ready_for_candidate' }));
+                              }
+                           }).catch(err => {
+                               console.warn('audioQueue error on audio_end:', err);
+                               candidateListening = true;
+                               setSpeaking(false);
+                           });
+                           console.info('[VoiceHR] Sarah audio ended', {
+                               queuedPcmFrames: liveBinaryFrameCount,
+                               queuedPcmBytes: liveBinaryByteCount,
+                               generation: sessionGeneration,
+                           });
+                           return;
+                       }
+                       if (message.type === 'live_connected') {
+                           liveConnected = true;
+                           console.info('[VoiceHR] Gemini Live connected; awaiting Sarah audio', {
+                               generation: sessionGeneration,
+                               at: performance.now(),
+                               candidateListening,
+                           });
+                           return;
+                     }
                      if (message.type === 'conversation_complete') {
                          ending = true;
                          finishInterview();
@@ -497,7 +696,7 @@
                          if (mediaRecorder && mediaRecorder.state !== 'inactive') {
                              mediaRecorder.stop();
                          } else if (ws && ws.readyState === WebSocket.OPEN) {
-                             ws.send(JSON.stringify({ type: 'end' }));
+                             wsSend(JSON.stringify({ type: 'end' }));
                          }
                          return;
                      }
@@ -520,19 +719,32 @@
                          showError(message.message || 'Sarah could not process that answer. Please try again.');
                          if (ws && ws.readyState === WebSocket.OPEN) ws.close(1011, 'server error');
                          return;
-                     }
-                     if (message.type === 'live_error') {
-                         ending = true;
-                         stopLiveAudioStream();
-                         stopTimer();
-                         showError(message.message || 'Sarah is temporarily unavailable. Please try again.');
-                         if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-                             mediaRecorder.stop();
-                         } else if (ws && ws.readyState === WebSocket.OPEN) {
-                             ws.send(JSON.stringify({ type: 'end' }));
-                         }
-                         return;
-                     }
+                      }
+                      if (message.type === 'live_error') {
+                           console.error('[VoiceHR] Gemini Live error', {
+                               generation: sessionGeneration,
+                               message: message.message,
+                               reason: message.reason,
+                               errorType: message.error_type,
+                               errorCode: message.error_code,
+                               errorReason: message.error_reason,
+                               at: performance.now(),
+                           });
+                          liveFailure = true;
+                          sessionFailed = false;
+                          ending = true;
+                          stopLiveAudioStream();
+                          stopTimer();
+                          if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                              mediaRecorder.stop();
+                           } else if (ws && ws.readyState === WebSocket.OPEN) {
+                               wsSend(JSON.stringify({ type: 'end' }));
+                           }
+                           document.querySelector('#step-retry p').textContent =
+                               'Sarah became unavailable. Your recording was preserved. You can reconnect once.';
+                           showStep('step-retry');
+                           return;
+                      }
                     if (message.type === 'follow_up') {
                         document.querySelector('.task-indicator').textContent = `Follow-up question · Task ${message.task}`;
                         return;
@@ -544,18 +756,30 @@
                         if (message.audio_error) {
                             setSpeaking(false);
                             if (ws && ws.readyState === WebSocket.OPEN) {
-                                ws.send(JSON.stringify({ type: 'ready_for_candidate' }));
-                            }
+                                 wsSend(JSON.stringify({ type: 'ready_for_candidate' }));
+                             }
                         } else if (message.speaking !== false) {
                             setSpeaking(true);
                         }
                     }
-                } catch (e) {
-                    // Ignore non-JSON status frames.
-                }
-            } else if (event.data instanceof ArrayBuffer) {
+                 } catch (e) {
+                     console.error('[VoiceHR] Failed to handle server message', e, event.data);
+                 }
+             } else if (event.data instanceof ArrayBuffer) {
+                 liveBinaryFrameCount++;
+                 liveBinaryByteCount += event.data.byteLength;
+                 if (firstAudioReceivedGeneration !== sessionGeneration) {
+                     firstAudioReceivedGeneration = sessionGeneration;
+                     console.info('[VoiceHR] first Sarah PCM received', {
+                         generation: sessionGeneration,
+                         bytes: event.data.byteLength,
+                         at: performance.now(),
+                     });
+                 }
                  const generation = audioGeneration;
-                 audioQueue = audioQueue.then(() => playPcmAudio(event.data, audioSampleRate, audioChannels, generation));
+                 audioQueue = audioQueue
+                     .then(() => playPcmAudio(event.data, audioSampleRate, audioChannels, generation))
+                     .catch(err => console.warn('PCM playback error:', err));
             }
         }
 
@@ -596,11 +820,15 @@
             if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
              if (mediaStream) mediaStream.getTracks().forEach(track => track.stop());
 
-             if (sessionTerminated) {
-                 showStep('step-terminated');
-                 return;
-             }
-             if (sessionFailed) return;
+              if (sessionTerminated) {
+                  showStep('step-terminated');
+                  return;
+              }
+              if (sessionFailed) return;
+              if (liveFailure) {
+                  showStep('step-retry');
+                  return;
+              }
             if (event.code !== 1000 && !ending && retryCount < 1) {
                 showStep('step-retry');
                 return;
@@ -618,23 +846,31 @@
             }
         }
 
-        async function retryInterview() {
-            retryCount++;
-            await startInterview();
-        }
+          async function retryInterview() {
+             retryCount++;
+             liveFailure = false;
+             sessionFailed = false;
+             ending = true;
+             stopLiveAudioStream();
+             if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+             if (mediaStream) mediaStream.getTracks().forEach(track => track.stop());
+             ending = false;
+             await startInterview();
+         }
 
         function finishInterview() {
             ending = true;
-            const finishButton = document.getElementById('finish-btn');
-            finishButton.disabled = true;
-            finishButton.textContent = 'Finishing...';
-            candidateListening = false;
+             const finishButton = document.getElementById('finish-btn');
+             finishButton.disabled = true;
+             finishButton.textContent = 'Finishing...';
+             if (liveMode) stopLiveAudioStream();
+             candidateListening = false;
             if (silenceTimer) clearTimeout(silenceTimer);
             if (turnRecorder && turnRecorder.state !== 'inactive') endTurnRecording();
             if (mediaRecorder && mediaRecorder.state !== 'inactive') {
                 mediaRecorder.stop();
             } else if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ type: 'end' }));
+                wsSend(JSON.stringify({ type: 'end' }));
             }
         }
 

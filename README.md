@@ -90,10 +90,11 @@ The most important settings are:
 LLM_PROVIDER=gemini
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-2.5-flash
+GEMINI_EVALUATION_MODEL=gemini-3.1-flash-lite-preview
 
 # Optional Gemini Live interview transport
 GEMINI_LIVE_ENABLED=false
-GEMINI_LIVE_MODEL=gemini-2.5-flash-native-audio-latest
+GEMINI_LIVE_MODEL=gemini-3.1-flash-live-preview
 GEMINI_LIVE_VOICE=Kore
 
 # Local models

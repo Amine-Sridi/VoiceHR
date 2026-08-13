@@ -24,12 +24,28 @@ async def interview_session(websocket: WebSocket, token: str):
 
         # MediaRecorder emits WebM in supported browsers.
         audio_path = f"storage/recordings/{row['id']}.webm"
-        pipeline_result = await run_sarah_pipeline(websocket, token, row["language"], audio_path)
+        pipeline_result = await run_sarah_pipeline(
+            websocket,
+            token,
+            row["language"],
+            audio_path,
+            candidate_name=row["candidate_name"],
+        )
         if len(pipeline_result) == 3:
             transcript, duration, ended_reason = pipeline_result
         else:
             transcript, duration = pipeline_result
             ended_reason = "completed"
+        if ended_reason in ("gemini_live_error", "browser_disconnect"):
+            # Keep the recording, but do not create a misleading completed report.
+            conn.execute(
+                "UPDATE interviews SET status = 'pending', retry_count = retry_count + 1 "
+                "WHERE token = ? AND retry_count < 1 AND status = 'active'",
+                (token,),
+            )
+            conn.commit()
+            await websocket.close(code=1011)
+            return
         # Let the browser leave the interview immediately. Transcription and
         # evaluation can take several seconds and do not belong on the socket
         # close path.

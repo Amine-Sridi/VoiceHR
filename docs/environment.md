@@ -107,6 +107,17 @@ Open: [http://localhost:8000/admin](http://localhost:8000/admin)
 
 ## .env Reference
 
+### Gemini Evaluation and Live Transcription
+
+```env
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=
+GEMINI_EVALUATION_MODEL=gemini-3.1-flash-lite-preview
+GEMINI_LIVE_ENABLED=true
+GEMINI_LIVE_MODEL=gemini-3.1-flash-live-preview
+GEMINI_LIVE_VOICE=Kore
+```
+
 ### Testing Stack (all have defaults — no editing needed)
 
 ```env

@@ -34,7 +34,8 @@ class TestEvaluator(unittest.TestCase):
             {"role": "assistant", "text": "Hello", "timestamp": 0},
             {"role": "user", "text": "Hi there", "timestamp": 5},
         ]
-        result = asyncio.get_event_loop().run_until_complete(evaluate(transcript))
+        with patch("backend.services.evaluator.settings", SimpleNamespace(llm_provider="anthropic", anthropic_model="test")):
+            result = asyncio.run(evaluate(transcript))
 
         self.assertIn("overall_score", result)
         self.assertIn("cefr_level", result)
@@ -52,7 +53,8 @@ class TestEvaluator(unittest.TestCase):
         import asyncio
 
         transcript = [{"role": "user", "text": "Hello", "timestamp": 0}]
-        result = asyncio.get_event_loop().run_until_complete(evaluate(transcript))
+        with patch("backend.services.evaluator.settings", SimpleNamespace(llm_provider="anthropic", anthropic_model="test")):
+            result = asyncio.run(evaluate(transcript))
 
         self.assertIsNone(result["overall_score"])
         self.assertIn("error", result)
@@ -82,7 +84,8 @@ class TestEvaluator(unittest.TestCase):
         import asyncio
 
         transcript = [{"role": "user", "text": "Hi", "timestamp": 0}]
-        result = asyncio.get_event_loop().run_until_complete(evaluate(transcript, inconclusive=True))
+        with patch("backend.services.evaluator.settings", SimpleNamespace(llm_provider="anthropic", anthropic_model="test")):
+            result = asyncio.run(evaluate(transcript, inconclusive=True))
 
         self.assertEqual(result["overall_score"], 32)
         mock_call_args = mock_client.messages.create.call_args
@@ -137,16 +140,16 @@ class TestEvaluator(unittest.TestCase):
         ]
 
         with patch("backend.services.evaluator.settings", SimpleNamespace(
-            llm_provider="gemini", gemini_model="gemini-2.5-flash", gemini_api_key="test-key"
+            llm_provider="gemini", gemini_model="gemini-2.5-flash",
+            gemini_evaluation_model="gemini-2.5-flash", gemini_api_key="test-key"
         )):
-            result = asyncio.get_event_loop().run_until_complete(
-                evaluate(transcript, duration_seconds=600)
-            )
+            result = asyncio.run(evaluate(transcript, duration_seconds=600))
 
         assert result["evaluation_status"] == "completed"
         assert result["overall_score"] == 73
         assert result["dimensions"]["interaction_comprehension"] == 80
         mock_gemini.aio.models.generate_content.assert_called_once()
+        assert mock_gemini.aio.models.generate_content.call_args.kwargs["model"] == "gemini-2.5-flash"
 
 
 if __name__ == "__main__":

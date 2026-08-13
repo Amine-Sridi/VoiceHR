@@ -38,6 +38,7 @@ def test_start_interview_en(client, db):
     data = response.json()
     assert data["assistant_id"] == "test_assistant_en"
     assert data["public_key"] == "test_public_key"
+    assert data["ws_url"] == "ws://testserver/ws/interview/test-token"
 
     row = db.execute("SELECT * FROM interviews WHERE token = ?", (token,)).fetchone()
     assert row["status"] == "active"

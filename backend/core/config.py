@@ -19,8 +19,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     gemini_api_key: Optional[str] = None
     gemini_model: str = "gemini-2.5-flash"
+    gemini_evaluation_model: str = "gemini-3.1-flash-lite-preview"
     gemini_live_enabled: bool = False
-    gemini_live_model: str = "gemini-2.5-flash-native-audio-latest"
+    gemini_live_model: str = "gemini-3.1-flash-live-preview"
     gemini_live_voice: str = "Kore"
     whisper_model: str = "base"
     kokoro_voice_en: str = "af_heart"

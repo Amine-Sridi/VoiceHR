@@ -21,6 +21,24 @@ GREETING = {
     "fr": "Bonjour, je suis Sarah. Merci de participer à cette évaluation linguistique. Pour commencer, pouvez-vous me parler un peu de vous ?",
 }
 
+
+def personalized_greeting(language: str, candidate_name: str = "Candidate") -> str:
+    """Return the same warm, named opening used by the local transport."""
+    safe_name = " ".join(str(candidate_name or "Candidate").split())[:100]
+    if language == "fr":
+        return (
+            f"Bonjour, {safe_name}. Je suis Sarah, et je vais conduire votre évaluation de français aujourd'hui. "
+            "Merci d'être avec moi. Le but de cet entretien est de comprendre comment vous communiquez "
+            "clairement et efficacement en français. Nous allons parcourir quelques questions tranquillement. "
+            "Pour commencer, pouvez-vous me parler un peu de vous ?"
+        )
+    return (
+        f"Hello, {safe_name}. I'm Sarah, and I'll be conducting your English language assessment today. "
+        "Thank you for taking the time to speak with me. I want to understand how clearly and effectively "
+        "you communicate, so we'll go through a few questions at a comfortable pace. "
+        "To begin, could you tell me a little about yourself?"
+    )
+
 TASKS = {
     "en": [
         (
@@ -236,9 +254,9 @@ def clear_prepared_stacks() -> None:
     _prepared_stacks.clear()
 
 
-async def send_sarah_greeting(websocket, tts, language: str) -> None:
+async def send_sarah_greeting(websocket, tts, language: str, candidate_name: str = "Candidate") -> None:
     """Stream the first TTS response as raw PCM for the browser Web Audio API."""
-    await speak_text(websocket, tts, GREETING.get(language, GREETING["en"]), language)
+    await speak_text(websocket, tts, personalized_greeting(language, candidate_name), language)
 
 
 async def speak_text(websocket, tts, text: str, language: str) -> None:
@@ -446,7 +464,14 @@ async def transcribe_turn(audio: bytes, model_name: str) -> list[dict]:
             pass
 
 
-async def run_sarah_pipeline(websocket, token: str, language: str, audio_path: str):
+async def run_sarah_pipeline(
+    websocket,
+    token: str,
+    language: str,
+    audio_path: str,
+    *,
+    candidate_name: str = "Candidate",
+):
     """Run the local session transport.
 
     The model stack is initialized before accepting audio so missing model
@@ -456,7 +481,13 @@ async def run_sarah_pipeline(websocket, token: str, language: str, audio_path: s
     """
     if getattr(settings, "gemini_live_enabled", False) and getattr(settings, "gemini_api_key", None):
         from backend.services.gemini_live import run_gemini_live_pipeline
-        return await run_gemini_live_pipeline(websocket, token, language, audio_path)
+        return await run_gemini_live_pipeline(
+            websocket,
+            token,
+            language,
+            audio_path,
+            candidate_name=candidate_name,
+        )
 
     del token
     # Construct all documented local models at session start. The current
@@ -471,9 +502,28 @@ async def run_sarah_pipeline(websocket, token: str, language: str, audio_path: s
     started = time.monotonic()
     interview_complete = False
     ended_reason = "completed"
+    opening_greeting = personalized_greeting(language, candidate_name)
+
+    async def send_live_transcript(role: str, text: str):
+        if not text:
+            return
+        try:
+            await websocket.send_text(json.dumps({
+                "type": "transcript_delta",
+                "role": role,
+                "text": text,
+                "timestamp": 0,
+            }))
+            await websocket.send_text(json.dumps({
+                "type": "transcript_turn_end",
+                "role": role,
+            }))
+        except Exception:
+            logger.exception("Could not send local %s transcript", role)
 
     async def speak_or_report_failure(text: str):
         try:
+            await send_live_transcript("assistant", text)
             await speak_text(websocket, model_stack.tts, text, language)
         except Exception as exc:
             # TTS should not terminate an otherwise usable interview.
@@ -496,8 +546,8 @@ async def run_sarah_pipeline(websocket, token: str, language: str, audio_path: s
             logger.exception("Could not report interview error to browser: %s", stage)
 
     await websocket.send_text(json.dumps({"type": "ready"}))
-    await announce_task(websocket, 1, GREETING[language], completed=[], follow_ups_used=0)
-    await speak_or_report_failure(GREETING.get(language, GREETING["en"]))
+    await announce_task(websocket, 1, opening_greeting, completed=[], follow_ups_used=0)
+    await speak_or_report_failure(opening_greeting)
     task_index = 0
     follow_up_count = 0
     extension_count = 0
@@ -664,7 +714,7 @@ async def run_sarah_pipeline(websocket, token: str, language: str, audio_path: s
 
     # The greeting is also the first task prompt. Its response is handled by
     # the same state machine as all later turns.
-    transcript.append({"role": "assistant", "text": GREETING[language], "timestamp": 0})
+    transcript.append({"role": "assistant", "text": opening_greeting, "timestamp": 0})
     while True:
         # Recording chunks can arrive in a tight loop. Refresh the deadline
         # periodically rather than once per chunk, which keeps the transport
@@ -744,6 +794,9 @@ async def run_sarah_pipeline(websocket, token: str, language: str, audio_path: s
                     for turn in candidate_turn:
                         turn["role"] = "user"
                         turn["timestamp"] = float(turn.get("timestamp", 0)) + (time.monotonic() - started)
+                    await send_live_transcript(
+                        "user", " ".join(turn.get("text", "") for turn in candidate_turn).strip()
+                    )
                     await continue_interview(candidate_turn)
                     logger.info("Completed post-answer processing")
                 except Exception:

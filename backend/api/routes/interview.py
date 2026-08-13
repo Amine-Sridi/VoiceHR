@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from backend.api.deps import get_db, validate_interview_start, validate_interview_token
 from backend.core.config import settings
@@ -15,7 +15,7 @@ def get_interview(token: str, row=Depends(validate_interview_token)):
 
 
 @router.post("/interview/{token}/start")
-def start_interview(token: str, row=Depends(validate_interview_start), db=Depends(get_db)):
+def start_interview(request: Request, token: str, row=Depends(validate_interview_start), db=Depends(get_db)):
     db.execute(
         "UPDATE interviews SET status = 'active', started_at = ? "
         "WHERE token = ? AND status = 'pending'",
@@ -26,7 +26,11 @@ def start_interview(token: str, row=Depends(validate_interview_start), db=Depend
     db.commit()
 
     live_enabled = bool(getattr(settings, "gemini_live_enabled", False) and getattr(settings, "gemini_api_key", None))
-    response = {"ws_url": f"ws://localhost:8000/ws/interview/{token}", "live_audio": live_enabled}
+    websocket_scheme = "wss" if request.url.scheme == "https" else "ws"
+    response = {
+        "ws_url": f"{websocket_scheme}://{request.url.netloc}/ws/interview/{token}",
+        "live_audio": live_enabled,
+    }
     # Keep production Vapi clients functional while the local WebSocket stack
     # is being adopted. The local frontend only consumes ws_url.
     if settings.vapi_public_key and (settings.vapi_assistant_en or settings.vapi_assistant_fr):

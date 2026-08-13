@@ -2,10 +2,13 @@ import json
 import inspect
 import re
 import asyncio
+import logging
 
 import httpx
 
 from backend.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 # Kept as an injection point for tests and the optional Claude production swap.
 client = None
@@ -61,6 +64,28 @@ Transcript:
 {transcript}
 
 Respond with valid JSON only, no markdown."""
+
+EVALUATION_SCHEMA = {
+    "type": "object",
+    "required": [
+        "interaction_comprehension_score", "fluency_coherence_score",
+        "grammar_language_control_score", "vocabulary_range_score",
+        "pronunciation_intelligibility_score", "strengths", "concerns",
+        "evidence", "candidate_speaking_time", "word_count",
+    ],
+    "properties": {
+        "interaction_comprehension_score": {"type": "integer", "minimum": 0, "maximum": 100},
+        "fluency_coherence_score": {"type": "integer", "minimum": 0, "maximum": 100},
+        "grammar_language_control_score": {"type": "integer", "minimum": 0, "maximum": 100},
+        "vocabulary_range_score": {"type": "integer", "minimum": 0, "maximum": 100},
+        "pronunciation_intelligibility_score": {"type": "integer", "minimum": 0, "maximum": 100},
+        "strengths": {"type": "array"},
+        "concerns": {"type": "array"},
+        "evidence": {"type": "array"},
+        "candidate_speaking_time": {"type": "integer", "minimum": 0},
+        "word_count": {"type": "integer", "minimum": 0},
+    },
+}
 
 
 def format_transcript(transcript: list[dict]) -> str:
@@ -127,10 +152,15 @@ async def _evaluate_with_gemini(prompt: str) -> dict:
     for attempt in range(3):
         try:
             response = gemini_client.aio.models.generate_content(
-                model=getattr(settings, "gemini_model", "gemini-2.5-flash"),
+                model=getattr(
+                    settings, "gemini_evaluation_model",
+                    getattr(settings, "gemini_model", "gemini-2.5-flash"),
+                ),
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
+                    response_json_schema=EVALUATION_SCHEMA,
+                    max_output_tokens=4096,
                     temperature=0.2,
                 ),
             )
@@ -305,7 +335,10 @@ async def evaluate(
     )
 
     try:
-        if client is not None:
+        provider = getattr(settings, "llm_provider", "gemini").lower()
+        if provider == "anthropic":
+            if client is None:
+                raise RuntimeError("Anthropic evaluator is not configured")
             message = client.messages.create(
                 model=getattr(settings, "anthropic_model", "claude-sonnet-4-6"),
                 max_tokens=4096,
@@ -315,7 +348,6 @@ async def evaluate(
                 message = await message
             return _validated_result(json.loads(message.content[0].text), transcript, duration_seconds, inconclusive)
 
-        provider = getattr(settings, "llm_provider", "ollama").lower()
         if provider == "gemini":
             raw = await _evaluate_with_gemini(prompt)
             return _validated_result(raw, transcript, duration_seconds, inconclusive)
@@ -336,4 +368,5 @@ async def evaluate(
             response.raise_for_status()
             return _validated_result(json.loads(response.json()["response"]), transcript, duration_seconds, inconclusive)
     except Exception as exc:
+        logger.exception("Evaluation failed (provider=%s)", getattr(settings, "llm_provider", "gemini"))
         return empty_result(str(exc))

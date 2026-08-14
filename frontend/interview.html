@@ -153,7 +153,7 @@
           let liveBinaryByteCount = 0;
           let liveTranscriptCurrent = null;
           const liveSpeechThreshold = 0.018;
-          const liveSilenceDuration = 1000;
+          const liveSilenceDuration = 3000;
 
           function sendPendingLivePcm() {
               if (!livePcmSamples || !liveConnected || !candidateListening || !ws || ws.readyState !== WebSocket.OPEN) return;
@@ -440,56 +440,45 @@
             const silentGain = audioContext.createGain();
             silentGain.gain.value = 0;
              processor.port.onmessage = event => {
-                  if (ending || generation !== sessionGeneration || !liveConnected || !ws || ws.readyState !== WebSocket.OPEN) return;
-                   const input = event.data;
-                  if (!candidateListening) {
-                      liveActivityActive = false;
-                      liveSilenceSince = 0;
-                      livePcmChunks = [];
-                      livePcmSamples = 0;
-                      return;
-                  }
-                   let energy = 0;
-                  for (let index = 0; index < input.length; index++) energy += input[index] * input[index];
-                   const speakingNow = Math.sqrt(energy / input.length) >= liveSpeechThreshold;
-                   const now = performance.now();
-                   let shouldEndStream = false;
-                  if (speakingNow) {
-                      liveSilenceSince = 0;
-                      if (!liveActivityActive) {
-                          liveActivityActive = true;
-                      }
-                  } else if (liveActivityActive && !speakingNow) {
-                      if (!liveSilenceSince) liveSilenceSince = now;
-                       if (now - liveSilenceSince >= liveSilenceDuration) {
-                            liveActivityActive = false;
-                            liveSilenceSince = 0;
-                            shouldEndStream = true;
-                       }
-                  }
-                    const ratio = audioContext.sampleRate / 16000;
-                    const outputLength = Math.floor(input.length / ratio);
-                    const output = new Int16Array(outputLength);
-                    for (let index = 0; index < outputLength; index++) {
-                        const pos = index * ratio;
-                        const i = Math.floor(pos);
-                        const frac = pos - i;
-                        const a = input[Math.min(input.length - 1, i)];
-                        const b = input[Math.min(input.length - 1, i + 1)];
-                        output[index] = Math.max(-32768, Math.min(32767, Math.round((a + frac * (b - a)) * 32767)));
+                if (ending || generation !== sessionGeneration || !liveConnected || !ws || ws.readyState !== WebSocket.OPEN) return;
+                const input = event.data;
+                if (!candidateListening) {
+                    liveActivityActive = false;
+                    liveSilenceSince = 0;
+                    livePcmChunks = [];
+                    livePcmSamples = 0;
+                    return;
+                }
+                let energy = 0;
+                for (let index = 0; index < input.length; index++) energy += input[index] * input[index];
+                const speakingNow = Math.sqrt(energy / input.length) >= liveSpeechThreshold;
+                const now = performance.now();
+                if (speakingNow) {
+                    liveSilenceSince = 0;
+                    liveActivityActive = true;
+                } else if (liveActivityActive) {
+                    if (!liveSilenceSince) liveSilenceSince = now;
+                    if (now - liveSilenceSince >= liveSilenceDuration) {
+                        liveActivityActive = false;
+                        liveSilenceSince = 0;
                     }
-                 livePcmChunks.push(output);
-                 livePcmSamples += output.length;
-                 if (shouldEndStream) {
-                     sendPendingLivePcm();
-                     if (liveConnected && candidateListening) {
-                         wsSend(JSON.stringify({ type: 'audio_stream_end' }));
-                     }
-                     return;
-                 }
-                 if (livePcmSamples < livePcmChunkSize) return;
-                 sendPendingLivePcm();
-             };
+                }
+                const ratio = audioContext.sampleRate / 16000;
+                const outputLength = Math.floor(input.length / ratio);
+                const output = new Int16Array(outputLength);
+                for (let index = 0; index < outputLength; index++) {
+                    const pos = index * ratio;
+                    const i = Math.floor(pos);
+                    const frac = pos - i;
+                    const a = input[Math.min(input.length - 1, i)];
+                    const b = input[Math.min(input.length - 1, i + 1)];
+                    output[index] = Math.max(-32768, Math.min(32767, Math.round((a + frac * (b - a)) * 32767)));
+                }
+                livePcmChunks.push(output);
+                livePcmSamples += output.length;
+                if (livePcmSamples < livePcmChunkSize) return;
+                sendPendingLivePcm();
+            };
             source.connect(processor);
             processor.connect(silentGain);
             silentGain.connect(audioContext.destination);
@@ -501,7 +490,7 @@
 
           function stopLiveAudioStream() {
               sendPendingLivePcm();
-              if (liveActivityActive && liveConnected && ws && ws.readyState === WebSocket.OPEN) {
+              if ( liveConnected && ws && ws.readyState === WebSocket.OPEN) {
                  wsSend(JSON.stringify({ type: 'audio_stream_end' }));
              }
              liveActivityActive = false;

@@ -342,10 +342,7 @@ Tasks: {json.dumps(TASKS[language], ensure_ascii=False, separators=(',', ':'))}
         nonlocal audio_active, model_audio_started, greeting_recorded, last_gemini_activity
         response_count = 0
         try:
-            # google-genai's Live receive iterator owns the continuous stream.
-            # Do not re-enter it after completion; a second receiver can corrupt
-            # the underlying WebSocket.
-            if not state["stopped"]:
+            while not state["stopped"]:
                 async for response in session.receive():
                     response_count += 1
                     last_gemini_activity = time.monotonic()
@@ -423,15 +420,11 @@ Tasks: {json.dumps(TASKS[language], ensure_ascii=False, separators=(',', ':'))}
                         await inspect_candidate_turn()
                     if state["stopped"]:
                         return
-                if not state["stopped"]:
-                    logger.warning(
-                        "Gemini Live receive stream ended unexpectedly after %d messages",
-                        response_count,
-                    )
-                    state["ended_reason"] = "gemini_live_error"
-                    state["upstream_failed"] = True
-                    state["stopped"] = True
-                    await send_live_error("stream_ended")
+                # Inner async for exhausted — one model turn completed normally.
+                # Loop back to receive the next turn unless stopped.
+                if state["stopped"]:
+                    break
+                logger.debug("Gemini Live turn boundary: re-entering receive for next turn")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -656,13 +649,7 @@ Tasks: {json.dumps(TASKS[language], ensure_ascii=False, separators=(',', ':'))}
                     # Fallback for older SDK versions without these constructors.
                     initial_content = {"role": "user", "parts": [{"text": f"Speak this opening greeting immediately, without waiting for candidate audio: {greeting}"}]}
                 content_started = time.monotonic()
-                await asyncio.wait_for(
-                    session.send_client_content(
-                        turns=[initial_content],
-                        turn_complete=True,
-                    ),
-                    GEMINI_INITIAL_CONTENT_TIMEOUT,
-                )
+                await session.send_realtime_input(text="Speak this opening greeting immediately: " + greeting)
                 logger.info(
                     "Gemini Live initial content send completed after %.2fs: turn_complete=true content_parts=1",
                     time.monotonic() - content_started,

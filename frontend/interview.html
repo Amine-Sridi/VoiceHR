@@ -284,7 +284,13 @@
 
         async function initMic() {
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true,
+                    }
+                });
                 micInputStream = stream;
                 audioContext = new AudioContext();
                 analyser = audioContext.createAnalyser();
@@ -382,8 +388,14 @@
                  if (generation !== sessionGeneration) return;
                  const micEnded = micInputStream && micInputStream.getTracks().every(track => track.readyState === 'ended');
                  mediaStream = !micInputStream || micEnded
-                     ? await navigator.mediaDevices.getUserMedia({ audio: true })
-                     : micInputStream;
+                    ? await navigator.mediaDevices.getUserMedia({
+                        audio: {
+                            echoCancellation: true,
+                            noiseSuppression: true,
+                            autoGainControl: true,
+                        }
+                    })
+                    : micInputStream;
                   micInputStream = mediaStream;
                   const socket = ws;
                   console.info('[VoiceHR] audio stream setup', { generation, sampleRate: audioContext?.sampleRate });
@@ -455,12 +467,17 @@
                             shouldEndStream = true;
                        }
                   }
-                  const ratio = audioContext.sampleRate / 16000;
-                 const output = new Int16Array(Math.floor(input.length / ratio));
-                for (let index = 0; index < output.length; index++) {
-                     const sample = input[Math.min(input.length - 1, Math.floor(index * ratio))];
-                     output[index] = Math.max(-1, Math.min(1, sample)) * 32767;
-                 }
+                    const ratio = audioContext.sampleRate / 16000;
+                    const outputLength = Math.floor(input.length / ratio);
+                    const output = new Int16Array(outputLength);
+                    for (let index = 0; index < outputLength; index++) {
+                        const pos = index * ratio;
+                        const i = Math.floor(pos);
+                        const frac = pos - i;
+                        const a = input[Math.min(input.length - 1, i)];
+                        const b = input[Math.min(input.length - 1, i + 1)];
+                        output[index] = Math.max(-32768, Math.min(32767, Math.round((a + frac * (b - a)) * 32767)));
+                    }
                  livePcmChunks.push(output);
                  livePcmSamples += output.length;
                  if (shouldEndStream) {
@@ -643,30 +660,29 @@
                          return;
                     }
                       if (message.type === 'audio_end') {
-                          // Do not let candidate speech overlap buffered Sarah
-                          // audio. WebSocket ordering guarantees that all PCM
-                          // chunks are already queued before audio_end arrives.
-                          candidateListening = false;
-                          audioQueue = audioQueue.then(() => {
-                              if (!ending && ws && ws.readyState === WebSocket.OPEN) {
-                                  loudFrames = 0;
-                                  speechActive = false;
-                                  setSpeaking(false);
-                                  candidateListening = true;
-                                  if (!liveMode) wsSend(JSON.stringify({ type: 'ready_for_candidate' }));
-                              }
-                           }).catch(err => {
-                               console.warn('audioQueue error on audio_end:', err);
-                               candidateListening = true;
-                               setSpeaking(false);
-                           });
-                           console.info('[VoiceHR] Sarah audio ended', {
-                               queuedPcmFrames: liveBinaryFrameCount,
-                               queuedPcmBytes: liveBinaryByteCount,
-                               generation: sessionGeneration,
-                           });
-                           return;
-                       }
+                        if (liveMode) {
+                            loudFrames = 0;
+                            speechActive = false;
+                            setSpeaking(false);
+                            candidateListening = true;
+                        } else {
+                            candidateListening = false;
+                            audioQueue = audioQueue.then(() => {
+                                if (!ending && ws && ws.readyState === WebSocket.OPEN) {
+                                    loudFrames = 0;
+                                    speechActive = false;
+                                    setSpeaking(false);
+                                    candidateListening = true;
+                                    wsSend(JSON.stringify({ type: 'ready_for_candidate' }));
+                                }
+                            }).catch(err => {
+                                console.warn('audioQueue error on audio_end:', err);
+                                candidateListening = true;
+                                setSpeaking(false);
+                            });
+                        }
+                        return;
+                    }
                        if (message.type === 'live_connected') {
                            liveConnected = true;
                            console.info('[VoiceHR] Gemini Live connected; awaiting Sarah audio', {
